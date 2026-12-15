@@ -4,6 +4,17 @@
 
 ## 未發佈
 
+- **相依:SixLabors.ImageSharp 3.2.0 → 3.2.1**(none)。解出來的像素沒有變,而這是實測的不是推論:
+  `ImageDesignSourceTests` 裡守像素與 profile 的那兩條(`Skipping_metadata_leaves_the_decoded_pixels_unchanged`、
+  `Decoded_design_images_carry_no_icc_or_exif_profile`)真的跑過並通過,全套 1808 條通過、0 失敗。
+  THIRD-PARTY-NOTICES 的版本跟著改;授權全文兩版**逐位元組相同**(LICENSE 的 sha256 一致),所以那一節的說明不動。
+- **測試:`exif.jpg` 的 fixture 改成先設好 tag 再指派 profile**(none)。`WriteMetadataFixture` 原本先把**空的**
+  `new ExifProfile()` 指派給 `img.Metadata.ExifProfile`、再對它設 tag;ImageSharp 3.2.1 起 `set_ExifProfile`
+  會驗證輸入,空的直接丟 `ArgumentException: The EXIF profile is invalid or empty.`。寫出去的位元組不變。
+  ⚠ **不是「只有兩條紅所以是小事」**:掛掉的正是守像素與 profile 的那兩條,而且掛在 fixture 建構階段 ——
+  它們一個斷言都還沒跑到。所以在修好之前,「3.2.1 會不會改變解出來的像素」是**完全沒被驗證過**的,
+  紅燈遮住的正是那個答案。
+
 - **套件中繼資料:搜尋標籤補上「設計還原度」這一類的說法**(none)。NuGet 的 `PackageTags` 加 `design-fidelity`、`property-level-design-qa`、`figma-to-code`,npm 的 `keywords` 加 `design-fidelity`、`figma-to-code`。原有的標籤一個都沒拿掉。只影響套件頁面與搜尋,下一次發版才會出現在 nuget.org／npm。
 
 - **儀表板:XamlContrast 換了鍵的寫法時,「跟上次比」會明講那一排不是真的變化**(none)。

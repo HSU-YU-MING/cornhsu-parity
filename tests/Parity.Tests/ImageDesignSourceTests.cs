@@ -350,10 +350,15 @@ public class ImageDesignSourceTests
                 await img.SaveAsPngAsync(path, new PngEncoder { ColorType = PngColorType.Palette });
                 break;
             case "exif.jpg":
-                img.Metadata.ExifProfile = new ExifProfile();
-                img.Metadata.ExifProfile.SetValue(ExifTag.Orientation, (ushort)6);
-                await img.SaveAsJpegAsync(path);
-                break;
+                {
+                    // ImageSharp 3.2.1 起 set_ExifProfile 會驗證輸入:空的 profile 直接丟
+                    // ArgumentException,所以要先把 tag 設好再指派。寫出去的位元組不變。
+                    var exif = new ExifProfile();
+                    exif.SetValue(ExifTag.Orientation, (ushort)6);
+                    img.Metadata.ExifProfile = exif;
+                    await img.SaveAsJpegAsync(path);
+                    break;
+                }
             default:
                 throw new ArgumentOutOfRangeException(nameof(name), name, null);
         }
