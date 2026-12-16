@@ -172,7 +172,18 @@ gh api "repos/{owner}/{repo}/actions/runs/<id>/jobs?per_page=100" \
   --jq '.jobs[] | select(.conclusion!="success") | "\(.conclusion) \(.name) runner=\"\(.runner_name)\""'
 ```
 
-`runner=""` 就是這一種,處理方式是 `gh run rerun <id> --failed`。
+`runner=""` 就是這一種。**再查一次那個 job 的註記,GitHub 會直接說原因**:
+
+```bash
+gh api "repos/{owner}/{repo}/check-runs/<job_id>/annotations" --jq '.[] | "[\(.annotation_level)] \(.message)"'
+```
+
+```
+[failure] The job was not acquired by Runner of type hosted even after multiple attempts
+[notice] Due to capacity constraints, jobs targeting macOS arm64 runners may experience longer queue times.
+```
+
+**處理方式是 `gh run rerun <id> --failed`**,重跑通常一次就過(2026-12-16 的 #116 就是,重跑後 22 關全綠)。
 
 ⚠ **不要加 `continue-on-error`,也不要把 mac 那兩腳搬到別的 OS。** `test-matrix (macos-latest)` 的理由
 寫在它上面那段註解(0.9.1 的教訓);`install-smoke (macos-latest, osx-arm64)` 斷言 `cornhsu.parity.osx-arm64`
@@ -181,7 +192,9 @@ gh api "repos/{owner}/{repo}/actions/runs/<id>/jobs?per_page=100" \
 
 ⚠ **更不要把「錯開」或 `concurrency:` 當成修法。** 2026-12-15 那次量過:拿到機器的 job 是 `Set up job`
 在 **1 秒內**就開始、整個 job 1 分半到 2 分 13 秒跑完,而同一分鐘內另一支排了 15 分鐘什麼都沒拿到
-(15:41:35 那支死掉、15:43:07 那支 1 分 36 秒就跑完)。**沒有塞車可以疏通**,是個別配置失敗。
+(15:41:35 那支死掉、15:43:07 那支 1 分 36 秒就跑完)。所以**不是「排隊很長」,是要嘛馬上給、要嘛給不到**。
+⚠ 容量確實不夠(GitHub 自己的 notice 就這麼寫),但**不夠的是 GitHub 全域的 arm64 池子,不是這個 repo 的額度** ——
+   差別就在這裡:錯開我們自己的排程,對別人造成的排隊一點用都沒有。
 ci.yml 確實沒有 `concurrency:`、被取代的 PR run 會一路跑完,但那是省分鐘數的另一件事。
 
 ⚠ **數證據要看 attempt 的 conclusion,不是只看 job 的。** 同一批裡 49588774703 attempt 1 的兩個 mac job
