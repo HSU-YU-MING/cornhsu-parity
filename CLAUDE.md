@@ -157,6 +157,37 @@ cd web && npm run dev                  # vite dev，/api 代理到 127.0.0.1:432
 真實瀏覽器，沒裝會**自己靜靜略過**——那條測的是量測正確性，靜靜略過等於沒驗。
 調換順序不會有任何錯誤訊息，只會少驗一批東西。
 
+### macOS 的 job 被取消,先確認是不是根本沒排到機器
+
+`macos-latest`(Apple 晶片)的 job 會出現一種**跟測試失敗長得一模一樣、但日誌裡一個字都沒有**的紅燈:
+`runner_name` 是空的、`steps` 是空陣列、`created_at` 等於 `started_at`,排了 10～17 分鐘之後
+conclusion 變 `cancelled`,整個 run 變 `failure`。那是 GitHub 沒把機器配給它,一個 step 都沒跑。
+2026-12-15 15:41～16:49 UTC 連續中了 5 個 job(4 個 run:#115 的分支、master 的推送、#116 兩次);
+同一段時間 `macos-15-intel` 一次都沒中,缺的只有 Apple 晶片那個池子,githubstatus 全程 operational。
+
+PR 頁面上看不出來(只寫 Cancelled),要查 API:
+
+```bash
+gh api "repos/{owner}/{repo}/actions/runs/<id>/jobs?per_page=100" \
+  --jq '.jobs[] | select(.conclusion!="success") | "\(.conclusion) \(.name) runner=\"\(.runner_name)\""'
+```
+
+`runner=""` 就是這一種,處理方式是 `gh run rerun <id> --failed`。
+
+⚠ **不要加 `continue-on-error`,也不要把 mac 那兩腳搬到別的 OS。** `test-matrix (macos-latest)` 的理由
+寫在它上面那段註解(0.9.1 的教訓);`install-smoke (macos-latest, osx-arm64)` 斷言 `cornhsu.parity.osx-arm64`
+這個包真的被挑中,RID 挑包只有在真的 osx-arm64 機器上才成立。XamlAudit 把它的 `platform: macos`
+那一腳搬到 ubuntu,是因為**那一腳驗的是 artifact 交接、資料是合成的**,這裡沒有那個條件。
+
+⚠ **更不要把「錯開」或 `concurrency:` 當成修法。** 2026-12-15 那次量過:拿到機器的 job 是 `Set up job`
+在 **1 秒內**就開始、整個 job 1 分半到 2 分 13 秒跑完,而同一分鐘內另一支排了 15 分鐘什麼都沒拿到
+(15:41:35 那支死掉、15:43:07 那支 1 分 36 秒就跑完)。**沒有塞車可以疏通**,是個別配置失敗。
+ci.yml 確實沒有 `concurrency:`、被取代的 PR run 會一路跑完,但那是省分鐘數的另一件事。
+
+⚠ **數證據要看 attempt 的 conclusion,不是只看 job 的。** 同一批裡 49588774703 attempt 1 的兩個 mac job
+在**同一秒**結束、那次 attempt 的 conclusion 是 `cancelled`——那是有人按了取消再重跑,不是配不到機器。
+只看 job 會把它算進去,把 5 次數成 7 次(實際發生過)。
+
 ### 每個平台一包:pack 綠不代表包是對的
 
 NuGet 通路是一個指標包 `Cornhsu.Parity` + 九個平台包 `Cornhsu.Parity.<rid>`(單一套件到 2.1.0 已 244 MB,離 nuget.org 上限只剩幾 MB)。
