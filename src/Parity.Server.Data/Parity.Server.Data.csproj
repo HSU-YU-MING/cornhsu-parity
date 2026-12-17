@@ -14,7 +14,7 @@
          **不引用 Parity.Engine**——那邊帶著 Playwright 與整個 node driver。RepoInvariantsTests
          會沿 ProjectReference 走完整張圖檢查 -->
     <ProjectReference Include="..\Parity.Report\Parity.Report.csproj" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.14" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
     <!-- 與 Parity.Storage 同款 pin(NU1903 修補版 SQLite) -->
     <PackageReference Include="SQLitePCLRaw.bundle_e_sqlite3" Version="3.0.5" />
     <!-- M1 用 SQLite 開發;M5 定案供應商時換(PostgreSQL 之類),migrations 屆時重生
