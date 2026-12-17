@@ -4,6 +4,22 @@
 
 ## 未發佈
 
+**升級必做 (upgrade required):升級後重跑一次 `parity install-browser`。** Microsoft.Playwright 從 1.64 升到 1.66,Chromium 換成
+revision 1259(Chromium 160,原本是 1248／156)。不重跑的話,`check` 等要開瀏覽器的指令會 exit 2(`Chromium is not installed yet`)。
+GitHub Action 每次都會自己裝,不用做。npm 通路需要的 Node 版本沒變(仍是 20 以上,Playwright 自己的 `engines` 也是 `>=20`)。
+*After upgrading, run `parity install-browser` once: Chromium moved to revision 1259. The GitHub Action does this for you.*
+
+- **相依:合併 dependabot #109、#111、#113、#116**(#110 被 #116 取代,不另外合)。
+  - Microsoft.Playwright 1.64.1 → 1.66.0:NuGet 套件裡帶的 Node.js 從 24.22.1 換成 **26.15.0**(只在 NuGet 通路;npm 平台包本來就拿掉 Node)。
+    Node 自己的 LICENSE 少了一個內附元件(`large_pages`),THIRD-PARTY-NOTICES 指向套件裡那一份,所以只改版本。driver 的 NOTICE、LICENSE、
+    ThirdPartyNotices 兩版逐位元組相同。
+  - ZstdSharp.Port 0.8.8 → 0.9.1:授權與 copyright 行查過沒變(MIT,2021 Oleg Stepanischev)。
+  - EF Core 一系 10.0.14 → 10.0.16(Parity.Cli 解析到的 `Microsoft.EntityFrameworkCore*`、`Microsoft.Data.Sqlite.Core`、
+    `Microsoft.Extensions.DependencyModel` 都跟著到 10.0.16;SQLitePCLRaw 仍是 3.0.5)。
+  - 只在建置或測試用的:SourceLink 11.0.101(`ExcludeAssets="runtime"` 照舊,`System.IO.Hashing` 不進套件)、
+    Microsoft.NET.Test.Sdk 18.13.0、Microsoft.AspNetCore.Mvc.Testing 10.0.16、coverlet.collector 10.1.1;CI 的 actions/setup-dotnet 6.1.0。
+  - THIRD-PARTY-NOTICES 的版本表跟著改(七格)。
+
 - **相依:SixLabors.ImageSharp 3.2.0 → 3.2.1**(none)。解出來的像素沒有變,而這是實測的不是推論:
   `ImageDesignSourceTests` 裡守像素與 profile 的那兩條(`Skipping_metadata_leaves_the_decoded_pixels_unchanged`、
   `Decoded_design_images_carry_no_icc_or_exif_profile`)真的跑過並通過,全套 1808 條通過、0 失敗。
