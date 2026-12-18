@@ -2,7 +2,11 @@
 
 版本規則:1.0.0 起依語意化版本與「演進條款」(見 1.0.0 節;2.0.0 節重申它適用於 2.x);0.x 期間為新功能升 minor、修正升 patch。
 
-## 未發佈
+## 2.6.0 — 2026-12-18
+
+**Playwright 換成 1.66(Chromium 160),升級後要重跑一次 `parity install-browser`。量出來的東西沒有變**:
+拿 2.5.4 與這一版跑同一批頁面(作品集 32 個 target、離線示範的乾淨複本),`report.json` 除了路徑逐欄相同。
+其餘是相依升級(ImageSharp 3.2.1、EF Core 10.0.16、ZstdSharp 0.9.1)、儀表板一處說法、套件標籤與發版流程。
 
 **升級必做 (upgrade required):升級後重跑一次 `parity install-browser`。** Microsoft.Playwright 從 1.64 升到 1.66,Chromium 換成
 revision 1259(Chromium 160,原本是 1248／156)。不重跑的話,`check` 等要開瀏覽器的指令會 exit 2(`Chromium is not installed yet`)。
