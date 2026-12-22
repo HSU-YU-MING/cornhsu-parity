@@ -34,6 +34,11 @@ updates:
     groups:
       web:
         patterns: ["*"]
+    # major 一律不自動升:第一次掃就把 vite 6→8、TypeScript 5→7、@vitejs/plugin-react 4→6
+    # 跟小版本綁成一包(#122),建置直接紅,而能合的小版本也跟著卡住。major 要升是主動決定、另開 PR。
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
 
   - package-ecosystem: github-actions
     directory: /
