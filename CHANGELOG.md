@@ -2,6 +2,12 @@
 
 版本規則:1.0.0 起依語意化版本與「演進條款」(見 1.0.0 節;2.0.0 節重申它適用於 2.x);0.x 期間為新功能升 minor、修正升 patch。
 
+## 未發佈
+
+- **儀表板前端的建置相依**(不影響出貨的套件):vite 6.4.5 → 6.4.6(GHSA-p4f5-76q4-ffq7:dev server 開放到網路上時可被遠端執行程式;
+  這裡的設定沒開 `server.host`,只聽本機)、semver 6.3.1 → 6.3.2(`npm audit` 一起抓到的)。
+  套件裡的 wwwroot 是編好的靜態檔,不含 vite。`.github/dependabot.yml` 補上 `web/` 的 npm,以後這類升級會自己開 PR。
+
 ## 2.6.0 — 2026-12-18
 
 **Playwright 換成 1.66(Chromium 160),升級後要重跑一次 `parity install-browser`。量出來的東西沒有變**:

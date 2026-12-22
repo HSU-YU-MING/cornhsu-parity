@@ -24,6 +24,17 @@ updates:
       - dependency-name: "SixLabors.ImageSharp"
         update-types: ["version-update:semver-major"]
 
+  # 儀表板前端(web/ → Parity.Server 的 wwwroot)。只有建置時用到的 npm 相依,套件裡出貨的是
+  # 編好的靜態檔 —— 但開發機上跑的 vite dev server 一樣會中招(2026-12 GHSA-p4f5-76q4-ffq7)。
+  # 原本沒列在這裡,所以那次的安全警示 dependabot 一個 PR 都沒開。
+  - package-ecosystem: npm
+    directory: /web
+    schedule:
+      interval: monthly
+    groups:
+      web:
+        patterns: ["*"]
+
   - package-ecosystem: github-actions
     directory: /
     schedule:
