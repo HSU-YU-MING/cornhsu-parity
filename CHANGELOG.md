@@ -7,6 +7,8 @@
 - **儀表板前端的建置相依**(不影響出貨的套件):vite 6.4.5 → 6.4.6(GHSA-p4f5-76q4-ffq7:dev server 開放到網路上時可被遠端執行程式;
   這裡的設定沒開 `server.host`,只聽本機)、semver 6.3.1 → 6.3.2(`npm audit` 一起抓到的)。
   套件裡的 wwwroot 是編好的靜態檔,不含 vite。`.github/dependabot.yml` 補上 `web/` 的 npm,以後這類升級會自己開 PR。
+- **測試相依**(不影響出貨的套件):xunit.runner.visualstudio 4.0.1 → 4.0.2(合併 dependabot #124)。
+  `web/` 的 dependabot 不自動提 major(#122 把 vite 8、TypeScript 7 跟小版本綁在一起,建置紅了)。
 
 ## 2.6.0 — 2026-12-18
 
