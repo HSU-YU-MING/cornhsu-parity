@@ -2,6 +2,11 @@
 
 版本規則:1.0.0 起依語意化版本與「演進條款」(見 1.0.0 節;2.0.0 節重申它適用於 2.x);0.x 期間為新功能升 minor、修正升 patch。
 
+## 未發佈
+
+- **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
+  @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。
+
 ## 2.7.0 — 2026-12-22
 
 **Playwright 換成 1.66.1(Chromium 161),升級後要重跑一次 `parity install-browser`。量出來的東西沒有變**:
