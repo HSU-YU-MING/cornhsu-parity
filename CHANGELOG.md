@@ -2,7 +2,21 @@
 
 版本規則:1.0.0 起依語意化版本與「演進條款」(見 1.0.0 節;2.0.0 節重申它適用於 2.x);0.x 期間為新功能升 minor、修正升 patch。
 
-## 未發佈
+## 2.7.0 — 2026-12-22
+
+**Playwright 換成 1.66.1(Chromium 161),升級後要重跑一次 `parity install-browser`。量出來的東西沒有變**:
+拿 2.5.4(Chromium 156)與這一版跑同一批頁面(作品集 32 個 target、離線示範的乾淨複本),`report.json` 除了路徑逐欄相同。
+這次 Playwright 只升 patch,但 Chromium 跟著換了 major,所以照演進條款發 minor。其餘是建置與測試用的相依,不影響出貨的東西。
+
+**升級必做 (upgrade required):升級後重跑一次 `parity install-browser`。** Microsoft.Playwright 從 1.66.0 升到 1.66.1,Chromium 換成
+revision 1260(Chromium 161.0.8219.4,原本是 1259／160)。不重跑的話,`check` 等要開瀏覽器的指令會 exit 2(`Chromium is not installed yet`)。
+GitHub Action 每次都會自己裝,不用做。npm 通路需要的 Node 版本沒變(仍是 20 以上)。
+*After upgrading, run `parity install-browser` once: Chromium moved to revision 1260. The GitHub Action does this for you.*
+
+- **相依:合併 dependabot #123**:Microsoft.Playwright 1.66.0 → 1.66.1。NuGet 套件裡帶的 Node.js 從 26.15.0 換成 **26.15.1**
+  (只在 NuGet 通路;npm 平台包本來就拿掉 Node)。Node 自己的 LICENSE 只差兩行(Unicode 的 copyright 年份、內附 zlib 的版本行),
+  授權種類沒變,THIRD-PARTY-NOTICES 指向套件裡那一份,所以只改版本。driver 的 NOTICE、LICENSE、ThirdPartyNotices 兩版逐位元組相同。
+  ⚠ 比對的舊版是 2.5.4 而不是 2.6.0:這台機器上沒有 2.6.0 要的 Chromium 1259,而 2.5.4 → 這一版跨了兩次 Chromium 換版(156 → 161),比只跨一次更嚴。
 
 - **儀表板前端的建置相依**(不影響出貨的套件):vite 6.4.5 → 6.4.6(GHSA-p4f5-76q4-ffq7:dev server 開放到網路上時可被遠端執行程式;
   這裡的設定沒開 `server.host`,只聽本機)、semver 6.3.1 → 6.3.2(`npm audit` 一起抓到的)。
