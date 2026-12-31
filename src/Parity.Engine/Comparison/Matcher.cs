@@ -15,7 +15,7 @@ public sealed record MatchResult(
 /// <summary>
 /// 節點配對(規畫書 4.7)——以設計端為錨,自動優先、只補漏:
 ///   1. 手動錨點(map 檔或 data-parity,擷取端已標成 ExplicitMatch)→ 最高優先
-///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(唯一才配;多個同文字時用圖層名消歧,仍不硬湊)
+///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(唯一才配;多個同文字時先用圖層名、再看它在哪一區,仍不硬湊)
 ///   3. 圖層名 ↔ DOM id / class / aria-label / data-testid(唯一才配;多個同名時看它在哪一區、裡面有什麼,仍分不出就 ambiguous-name)
 ///   4. 容器推論:配不到的容器,用「已配對子孫的最近共同祖先(LCA)」反推——純結構、不猜
 /// 配不到 → 誠實進未配對清單,不假裝全對上。文字節點的文字整頁都找不到(擷取端有給整頁文字時才判斷)
@@ -106,6 +106,9 @@ public static class Matcher
             .Where(g => g.Key.Length > 0)
             .ToDictionary(g => g.Key, g => g.ToList(), StringComparer.OrdinalIgnoreCase);
 
+        // 同一段文字頁面上有好幾個、圖層名也分不出來的:記下候選,等區域配好了再看它在哪一區(PairRepeatedText)
+        var repeated = new List<(DesignNode Node, List<RenderedNode> Options)>();
+
         var stillRemaining = new List<DesignNode>();
         foreach (var d in remaining)
         {
@@ -135,6 +138,7 @@ public static class Matcher
                         continue;
                     }
                 }
+                if (free.Count > 1) repeated.Add((d, free));
             }
             stillRemaining.Add(d);
         }
@@ -178,10 +182,46 @@ public static class Matcher
                 pending.Add((d, NoNameHit(d)));
         }
 
-        // 一個解開了,可能成為別人的區域或內容線索,所以反覆到沒有進展為止。順序固定,結果也固定
-        for (var progressedByContext = true; progressedByContext && tied.Count > 0;)
+        // 重複的文字看它在哪一區:三張卡片各有一個「了解更多」,卡片配好了,卡片裡那一個就是它。跟同名消歧(ByContext)同一個原則。
+        // 兩個設計節點只剩同一個候選時(設計畫兩個、頁面那一區只有一個),先到先得就是拿順序猜,兩個都不配。
+        // 所以一輪先全部看完再配,不邊看邊配。
+        // 一定要有區域才配:沒有任何已配對的祖先時,「整頁只剩一個沒人要的」不是證據——別的節點先配錯,剩下的就跟著錯
+        // (評估語料實測:目錄的 History 先配走標題,標題就會被配到目錄那一項)。
+        bool PairRepeatedText()
         {
-            progressedByContext = false;
+            var any = false;
+            while (true)
+            {
+                repeated.RemoveAll(t => matchedByDesign.ContainsKey(t.Node.Id));
+                var claims = new Dictionary<RenderedNode, List<DesignNode>>(ReferenceEqualityComparer.Instance);
+                foreach (var (d, options) in repeated)
+                {
+                    if (RegionOf(d, parentOf, matchedByDesign) is null) continue;
+                    var left = ByContext(d, options.Where(r => !taken.Contains(r)).ToList(), parentOf, matchedByDesign, chainOf);
+                    if (left.Count != 1) continue;
+                    if (!claims.TryGetValue(left[0], out var claimants)) claims[left[0]] = claimants = [];
+                    claimants.Add(d);
+                }
+
+                var progressed = false;
+                foreach (var (r, claimants) in claims)
+                {
+                    if (claimants.Count != 1) continue;
+                    var d = claimants[0];
+                    Pair(d, r, "auto-text");
+                    tied.RemoveAll(t => ReferenceEquals(t.Node, d));
+                    pending.RemoveAll(t => ReferenceEquals(t.Node, d));
+                    progressed = any = true;
+                }
+                if (!progressed) return any;
+            }
+        }
+
+        // 一個解開了,可能成為別人的區域或內容線索,所以反覆到沒有進展為止。順序固定,結果也固定。
+        // 每一輪文字先配:按鈕的字和框搶同一個元素時,字先拿,框由第 3.5 關共用同一個元素
+        for (var progressedByContext = true; progressedByContext;)
+        {
+            progressedByContext = PairRepeatedText();
             for (var i = 0; i < tied.Count; i++)
             {
                 var (d, options) = tied[i];
@@ -198,49 +238,55 @@ public static class Matcher
                 : TextNotFound(d) ? "text-not-found"            // 文字整頁都沒有:元件不見,比「分不出來」更有用
                 : "ambiguous-name"));
 
-        // --- 第 3.5 關:框 + 文字,網頁上是同一個元素(2.5.0)---
-        // 設計稿常把按鈕畫成一個框包一段字,網頁上只有一個 <button>:字在第 2 關配上之後,框沒有元素可配,
-        // 背景色、內距、圓角一個都比不到(評估語料模擬 Figma 的條件下,這類框 827 個只配上 10 個)。
-        // 框裡只有這一段字時,從字配到的元素往外找大小對得上框的那一層(TextFrameElement)。
-        // 挑到元素本身 → auto-shared:兩個設計節點共用一個元素,框比框的屬性、字比字的屬性(字不比尺寸與位置,不會重複報)。
-        for (var i = pending.Count - 1; i >= 0; i--)
+        // 第 3.5、4 關配好的框與容器是新的區域,裡面重複的文字可能因此分得出來;文字配上了,又可能救回更多框與容器。
+        // 所以兩關跑完再看一次重複的文字,有進展就再跑一輪
+        do
         {
-            var frame = pending[i].Node;
-            if (frame.Type == DesignNodeType.Text || frame.Children is not [{ Type: DesignNodeType.Text } text]) continue;
-            if (!matchedByDesign.TryGetValue(text.Id, out var element)) continue;
-            if (TextFrameElement(frame, element, chainOf, taken) is not { } pick) continue;
-
-            Pair(frame, pick, ReferenceEquals(pick, element) ? "auto-shared" : "auto-container");
-            pending.RemoveAt(i);
-        }
-
-        // --- 第 4 關:容器推論——已配到 ≥2 個子孫的容器,從那些子孫的最近共同祖先往外挑大小最接近的一層 ---
-        // 純結構推論(不比對外觀、不猜),把「無文字/名字對不上」但內容配對得上的容器救回來。
-        // 最近共同祖先常常停在太裡面那層(評估語料:配錯的容器 235 個裡 229 個是「答案在外面」,多半就外面一層),
-        // 所以往外挑大小最接近設計框的(ClosestContainer,2.5.0)。
-        bool progressed = true;
-        while (progressed)
-        {
-            progressed = false;
+            // --- 第 3.5 關:框 + 文字,網頁上是同一個元素(2.5.0)---
+            // 設計稿常把按鈕畫成一個框包一段字,網頁上只有一個 <button>:字在第 2 關配上之後,框沒有元素可配,
+            // 背景色、內距、圓角一個都比不到(評估語料模擬 Figma 的條件下,這類框 827 個只配上 10 個)。
+            // 框裡只有這一段字時,從字配到的元素往外找大小對得上框的那一層(TextFrameElement)。
+            // 挑到元素本身 → auto-shared:兩個設計節點共用一個元素,框比框的屬性、字比字的屬性(字不比尺寸與位置,不會重複報)。
             for (var i = pending.Count - 1; i >= 0; i--)
             {
-                var d = pending[i].Node;
-                if (d.Children is null || d.Children.Count == 0) continue;
+                var frame = pending[i].Node;
+                if (frame.Type == DesignNodeType.Text || frame.Children is not [{ Type: DesignNodeType.Text } text]) continue;
+                if (!matchedByDesign.TryGetValue(text.Id, out var element)) continue;
+                if (TextFrameElement(frame, element, chainOf, taken) is not { } pick) continue;
 
-                var matchedDesc = d.DescendantsAndSelf().Skip(1)
-                    .Select(c => matchedByDesign.TryGetValue(c.Id, out var rn) ? rn : null)
-                    .Where(rn => rn is not null).Select(rn => rn!).ToList();
-                if (matchedDesc.Count < 2) continue;
-
-                var lca = LowestCommonAncestor(matchedDesc, chainOf);
-                if (lca is null || ReferenceEquals(lca, renderedRoot) || taken.Contains(lca)) continue;
-                if (ClosestContainer(d, lca, chainOf, taken) is not { } container) continue;
-
-                Pair(d, container, "auto-container");
+                Pair(frame, pick, ReferenceEquals(pick, element) ? "auto-shared" : "auto-container");
                 pending.RemoveAt(i);
-                progressed = true;
+            }
+
+            // --- 第 4 關:容器推論——已配到 ≥2 個子孫的容器,從那些子孫的最近共同祖先往外挑大小最接近的一層 ---
+            // 純結構推論(不比對外觀、不猜),把「無文字/名字對不上」但內容配對得上的容器救回來。
+            // 最近共同祖先常常停在太裡面那層(評估語料:配錯的容器 235 個裡 229 個是「答案在外面」,多半就外面一層),
+            // 所以往外挑大小最接近設計框的(ClosestContainer,2.5.0)。
+            var progressed = true;
+            while (progressed)
+            {
+                progressed = false;
+                for (var i = pending.Count - 1; i >= 0; i--)
+                {
+                    var d = pending[i].Node;
+                    if (d.Children is null || d.Children.Count == 0) continue;
+
+                    var matchedDesc = d.DescendantsAndSelf().Skip(1)
+                        .Select(c => matchedByDesign.TryGetValue(c.Id, out var rn) ? rn : null)
+                        .Where(rn => rn is not null).Select(rn => rn!).ToList();
+                    if (matchedDesc.Count < 2) continue;
+
+                    var lca = LowestCommonAncestor(matchedDesc, chainOf);
+                    if (lca is null || ReferenceEquals(lca, renderedRoot) || taken.Contains(lca)) continue;
+                    if (ClosestContainer(d, lca, chainOf, taken) is not { } container) continue;
+
+                    Pair(d, container, "auto-container");
+                    pending.RemoveAt(i);
+                    progressed = true;
+                }
             }
         }
+        while (PairRepeatedText());
 
         foreach (var (node, reason) in pending)
             unmatched.Add(new UnmatchedNode(node.Name, node.Id,
@@ -301,10 +347,7 @@ public static class Matcher
         bool Inside(RenderedNode x, RenderedNode container)
             => !ReferenceEquals(x, container) && chainOf[x].Contains(container, ReferenceEqualityComparer.Instance);
 
-        RenderedNode? region = null;
-        for (var p = parentOf.GetValueOrDefault(d); p is not null && region is null; p = parentOf.GetValueOrDefault(p))
-            matchedByDesign.TryGetValue(p.Id, out region);
-        if (region is not null)
+        if (RegionOf(d, parentOf, matchedByDesign) is { } region)
             options = options.Where(r => Inside(r, region)).ToList();
         if (options.Count <= 1) return options;
 
@@ -316,6 +359,15 @@ public static class Matcher
         var held = options.Select(r => (Node: r, Count: contents.Count(c => Inside(c, r)))).ToList();
         var most = held.Max(h => h.Count);
         return most == 0 ? options : held.Where(h => h.Count == most).Select(h => h.Node).ToList();
+    }
+
+    /// <summary>設計節點在哪一區:最近一個已配對的設計祖先配到的元素;一個都沒有就是 null。</summary>
+    private static RenderedNode? RegionOf(
+        DesignNode d, Dictionary<DesignNode, DesignNode> parentOf, Dictionary<string, RenderedNode> matchedByDesign)
+    {
+        for (var p = parentOf.GetValueOrDefault(d); p is not null; p = parentOf.GetValueOrDefault(p))
+            if (matchedByDesign.TryGetValue(p.Id, out var region)) return region;
+        return null;
     }
 
     /// <summary>

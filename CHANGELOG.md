@@ -4,6 +4,26 @@
 
 ## 未發佈
 
+**升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,
+以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。設定檔與六個凍結面都沒動。
+*Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, so some nodes that used to be
+unmatched are matched and compared for the first time; real differences on them show up as new.*
+
+- **新增:同一段文字頁面上有好幾個時,看它在哪一區**(配對規則演進,minor;`matchedBy` 仍是 `auto-text`,沒有新值)。
+  三張卡片各有一個「了解更多」,以前只能靠圖層名分辨,分不出來就列 `ambiguous-or-missing-text`。現在卡片配好了,就留下在那張卡片裡面的那一個,
+  跟 2.5.0 的同名消歧是同一個原則,只用結構,不看座標、不看順序。容器推論(第 4 關)與「框 + 文字」(第 3.5 關)配好的也算區域,
+  文字配上之後又可能救回更多框與容器,所以反覆到沒有進展為止。
+  - **還是不猜**:同一區裡有兩個一樣的字、兩個設計節點只剩同一個元素可選、或沒有任何已配對的祖先,都維持未配對。
+    最後一種試過放寬成「整頁只剩一個就配」:條件 B 會多配對 43 個,但別的節點先配錯時剩下的就跟著錯(目錄的 History 配走標題,標題就配到目錄那一項),所以不收。
+  - **實測**(論文評估語料:22 個非作者網站頁面,同一台機器、同一個 Chromium,master 與這一版各跑一次;master 的配對與 2.5.4 完全相同):
+    圖層名照網頁 class 命名的條件 A,基準頁配對正確 5,442 → 5,859(74.9% → 80.7%),配錯 11 → 12;模擬 Figma 命名的條件 B,
+    4,302 → 5,134(53.2% → 63.5%),配錯 52 → 54。多出來的配錯全是容器推論多配的,不是文字。基準頁的假硬落差 A 維持 0,B 128 → 130,CI 會紅的頁面數不變。
+    六種良性變化下,會紅的頁面數兩個條件都沒有增加。
+  - 植入錯誤(兩個條件共 3,176 例)直接回報多 122 例、少 0 例,107 個順序對調案例也沒有變少;「會擋」多 61 例、少 2 例(都是元件不見的案例,
+    兩例都仍列在未配對)。語料的設計檔是從網頁反向產生的,結構本來就一致,分數變好不等於真實 Figma 變準。
+  *When several elements share a text, Parity now keeps the one inside the element its nearest matched ancestor got (each card's "Learn more"
+  finds its own card). It still refuses to guess: two identical texts in one region, two design nodes left with the same element, or no matched ancestor stay unmatched.*
+
 - **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
   @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。
 
