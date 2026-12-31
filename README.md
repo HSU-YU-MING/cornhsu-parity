@@ -408,7 +408,7 @@ so the comparison rules are identical. An unknown frame id lists the frames in t
 
 ## Picking a Figma frame: three lessons from wild testing
 
-Everything below was measured on public design-system files (IBM Carbon, Ant Design, Wikimedia Codex — method and full findings in `docs/野生實查-2026-08-11-路線B-figma方言.md`):
+Everything below was measured on public design-system files (IBM Carbon, Ant Design, Wikimedia Codex):
 
 1. **Pick a frame that draws *one screen*, not the component master sheet.** Design-system kits lay every variant out on a single sheet; that sheet shares no structure with any real page, so the match rate will hug the floor (measured: 0.2% on Carbon's Button sheet, 5.8% on Codex's) — that is the matcher being honest, not broken. To check a single component, pair a **single variant node** against a single Storybook story or one component on a demo page.
 2. **If the kit's text is placeholder text, go straight to the map file.** Auto-matching leans on text anchoring (same text on both sides), but library components often say "Button text" — which no real page ever does. Skip auto-matching and write `parity.map.json` directly (measured on Codex: all 129 Button variants use placeholder text; one map line completed the pairing).
@@ -1047,8 +1047,7 @@ same author, built on the same philosophy: numeric checks that gate CI. Parity a
 implementation match the design?**" (fidelity); XamlContrast answers "**can anyone actually see
 what we built?**" (WCAG contrast, scanned statically from XAML source). One guards fidelity, the
 other readability — and its static color resolution is also the groundwork for the expected values
-of this project's future `WpfImplementationSource` desktop adapter (see §4.5 of the
-[project plan](docs/Parity專案規畫書.md), in Traditional Chinese).
+of this project's future `WpfImplementationSource` desktop adapter.
 
 ## License
 
