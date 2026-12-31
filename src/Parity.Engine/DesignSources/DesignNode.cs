@@ -81,6 +81,12 @@ public sealed record DesignNode(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public GradientSpec? Gradient { get; init; }
 
+    /// <summary>
+    /// 有沒有圖片填色(照片)。只給配對用:分辨照片與向量圖形。null = 不知道(手寫 JSON、快照);Figma 一定知道。
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? HasImageFill { get; init; }
+
     /// <summary>文字行數(快照量到的)。Figma 與手寫 JSON 沒有這欄,用「框高 ÷ 行高」算。</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? LineCount { get; init; }

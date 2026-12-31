@@ -491,7 +491,7 @@ public sealed class DiffEngine(Tolerances tolerances, TextComparison compareText
         => n.Type != DesignNodeType.Text && IsFixedSize(n.LayoutSizingVertical);
 
     /// <summary>尺寸該不該比:HUG/FILL 由內容或父層決定 → 不比;FIXED 或未知(手寫 JSON)→ 比。</summary>
-    private static bool IsFixedSize(string? sizing)
+    internal static bool IsFixedSize(string? sizing)
         => !string.Equals(sizing, "HUG", StringComparison.OrdinalIgnoreCase)
         && !string.Equals(sizing, "FILL", StringComparison.OrdinalIgnoreCase);
 

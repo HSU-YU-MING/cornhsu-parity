@@ -203,6 +203,8 @@ public static class FigmaNodeParser
             OutlineWidth = ParseOutlineWidth(node),
             Shadows = ParseShadows(node["effects"] as JsonArray),
             Gradient = ParseGradient(node["fills"] as JsonArray, box),
+            HasImageFill = (node["fills"] as JsonArray)?.Any(f => f is not null
+                && f["visible"]?.GetValue<bool>() != false && f["type"]?.GetValue<string>() is "IMAGE" or "VIDEO") == true,
             TextAutoResize = type == DesignNodeType.Text
                 ? node["style"]?["textAutoResize"]?.GetValue<string>() ?? "NONE" // Figma 在預設值 NONE 時會省略
                 : null,
