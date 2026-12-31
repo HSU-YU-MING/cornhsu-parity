@@ -340,8 +340,7 @@ Parity 把檔案讀成跟 API 回傳一樣的形狀——節點 id、auto-layout
 
 ## Figma 檔怎麼挑 frame:野生實測的三個教訓
 
-以下每一條都是在公開設計系統檔上量出來的(IBM Carbon、Ant Design、Wikimedia Codex——
-方法與完整發現見 `docs/野生實查-2026-08-11-路線B-figma方言.md`):
+以下每一條都是在公開設計系統檔上量出來的(IBM Carbon、Ant Design、Wikimedia Codex):
 
 1. **挑「畫一個畫面」的 frame,不要挑元件總表。** 設計系統 kit 的元件頁是一張畫滿
    所有變體的表,跟任何真實頁面在結構上不相交,配對率必然貼地(實測:Carbon 的
@@ -780,7 +779,7 @@ job summary 寫一行:送了,或為什麼沒送。
 同一套哲學(數值檢查、CI 把關)。Parity 回答「**實作跟設計稿一不一樣**」(還原度);
 XamlContrast 回答「**做出來的東西看不看得見**」(WCAG 對比,靜態掃 XAML 原始碼)。
 一個守還原度、一個守可讀性;它的靜態顏色解析也是本專案未來
-`WpfImplementationSource`(桌面 adapter)的預期值地基——見[專案規畫書](docs/Parity專案規畫書.md) 4.5 節補記。
+`WpfImplementationSource`(桌面 adapter)的預期值地基。
 
 ## License
 
