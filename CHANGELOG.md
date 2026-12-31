@@ -38,12 +38,22 @@ too, so some nodes that used to be unmatched are compared for the first time; re
   - 植入錯誤(3,176 例)直接回報多 85 例、少 0 例,「會擋」多 40 例、少 0 例。改尺寸的直接回報 A 22 → 49、B 0 → 24(各 102 例)。
     這些頁面上的圖片配對約 3.7 萬次,錯 2 次。語料的設計檔是從網頁反向產生的,一張圖就是一個圖層,沒有框包向量的結構。
   - **真實設計稿上幫助很小**:Ant Design 的 Figma 設計檔 57 個整頁畫面對它的 4.x 官網,29,036 個設計節點裡配上的 1,692 → 1,704,
-    新配的圖片 9 張(8 對 1 錯,錯的那張是外層先被圖層名規則配錯),硬落差 1,229 → 1,234,紅燈頁數不變。設計稿裡的圖片與圖示約 4,300 個,
+    新配的圖片 9 張(6 對 3 錯,錯的三張都是外層先被圖層名規則配錯),硬落差 1,229 → 1,234,紅燈頁數不變。設計稿裡的圖片與圖示約 4,300 個,
     多數沒配上:同一區裡有好幾個一樣大的,或外層還沒配好。**語料的進步幅度不能當成真實設計稿的進步幅度。**
   *Photos and icons now match without text or a telling layer name: inside the element the nearest matched ancestor got, Parity takes the only picture
   whose size fits, or, in a region of the same size, the last one left on both sides, so a wrongly sized picture is reported. A Figma icon is a frame around vectors; the frame stands
   for it and the vectors inside are never compared. Order is never used, and look-alikes stay unmatched.
-  On real designs the gain is small so far: 57 full-page frames of the Ant Design Figma file against its 4.x site gained 9 picture matches (8 correct).*
+  On real designs the gain is small so far: 57 full-page frames of the Ant Design Figma file against its 4.x site gained 9 picture matches (6 correct).*
+
+- **修正:設計稿有好幾份同樣的文字、頁面上的元素比較少時,不再先到先得**。以前頁面只剩一個就配給圖層順序在前面的那一份,
+  等於拿順序猜。現在還沒配的份數比剩下的元素多時,先看它在哪一區,看不出來就列 `ambiguous-or-missing-text`。
+  - **實測**:上面那 57 個真實設計稿畫面,用示範區塊判斷得了對錯的字,落在正確區塊的 510 → 531,落在錯誤區塊的 38 → 22;硬落差 1,236 → 1,162(網頁重新載入過,起點跟上一條差 2)。
+    評估語料基準頁的配對、假落差與紅燈頁數都不變;植入錯誤(3,176 例)直接回報多 25 例、少 0 例。
+  - **會擋的少了 23 例**:都是文字被改掉或元件不見。以前那段字會配到別的地方同樣的字,報出一串不存在的字級、顏色落差,CI 因此變紅,理由是錯的;
+    現在有 21 例列成未配對或「文字不同」,這兩種預設不擋。另外 2 例(全部案例裡共 3 例)原本就分不出來,現在什麼都不多報。
+    要讓元件不見也擋,用 `gate.failOnUnmatched`。
+  *When the design repeats a text more often than the page has elements for it, the first layer no longer takes the element. It is resolved by region or listed as unmatched.
+  23 of 3,176 seeded faults no longer turn CI red: the red came from invented differences on an unrelated element with the same text. Use `gate.failOnUnmatched` to block on missing elements.*
 
 - **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
   @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。

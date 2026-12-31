@@ -148,6 +148,56 @@ public class RepeatedTextMatcherTests
     }
 
     [Fact]
+    public void Repeated_design_text_does_not_take_the_only_element_first_come_first_served()
+    {
+        // 設計稿兩個「描述」,頁面只剩一個:以前圖層順序在前面的那個拿走,不管它是不是同一個
+        var design = Design("1", "frame", children: [Text("2", "Description"), Text("3", "Description")]);
+        var rendered = Page(Rendered("#only", "p", text: "Description"));
+
+        var result = Matcher.Match(design, rendered);
+
+        Assert.Empty(result.Pairs);
+        Assert.All(result.Unmatched, u => Assert.Equal("ambiguous-or-missing-text", u.Reason));
+    }
+
+    [Fact]
+    public void Repeated_design_text_with_one_element_goes_to_the_copy_in_the_same_region()
+    {
+        // 第一張卡片的字被拿掉了:第二張卡片裡那一個就是它,不是排在前面的那一個
+        var design = Design("1", "frame", children:
+        [
+            Card("2", "basic", Text("3", "Learn more")),
+            Card("4", "pro", Text("5", "Learn more")),
+        ]);
+        var rendered = Page(
+            PageCard("#basic", "basic"),
+            PageCard("#pro", "pro", Rendered("#pro > a", "a", text: "Learn more")));
+
+        var result = Matcher.Match(design, rendered);
+
+        Assert.Equal("#pro > a", Selectors(result)["5"]);
+        Assert.Equal("3", Assert.Single(result.Unmatched).DesignId);
+    }
+
+    [Fact]
+    public void The_last_copy_is_matched_once_the_other_copy_has_its_own_element()
+    {
+        // 兩份對兩個:一份靠圖層名認出來,剩一份對剩一個,兩邊都唯一,照配
+        var design = Design("1", "frame", children:
+        [
+            Design("2", "nav-link", DesignNodeType.Text, characters: "Docs"),
+            Design("3", "label", DesignNodeType.Text, characters: "Docs"),
+        ]);
+        var rendered = Page(
+            Rendered("#footer", "a", text: "Docs"),
+            Rendered("#nav", "a", text: "Docs", classes: "nav-link"));
+
+        var by = Selectors(Matcher.Match(design, rendered));
+
+        Assert.Equal(("#nav", "#footer"), (by["2"], by["3"]));
+    }
+
+    [Fact]
     public void Without_a_region_the_last_one_left_on_the_page_is_not_taken()
     {
         // 卡片裡的 Edit 靠區域配走之後,整頁只剩一個 Edit;但另一個設計節點的祖先都沒配上,「剩下的」不是證據
