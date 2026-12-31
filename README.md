@@ -70,7 +70,7 @@ PR comment, updating the same comment rather than adding new ones.
 | Compared properties | Size, padding, spacing, typography, color (CIEDE2000 ΔE), relative position — **absolute coordinates are deliberately excluded** (they are guaranteed false positives in a flexible layout) — plus soft hints that never gate: text, fonts, borders, outlines, shadows, gradients, image content and color, and text that slips out of its container |
 | Design sources | 5: the Figma API, a Figma `.fig` file (no API), a rendering snapshot, an image + annotations (pixel sampling — any tool that exports a PNG works), or JSON |
 | Implementation sources | The web (including **shadow DOM, same-origin iframes, and multiple responsive breakpoints**) plus **Electron** (attached to the live window over CDP) |
-| Tests | **1815**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
+| Tests | **1836**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
 | Proven in CI | The GitHub Action is validated by **real PRs in an external repo**: blocking the PR, commenting automatically (updating in place), and baseline regression gating |
 | Proven in production | **All 26 pages of cornhsu.com are gated by Parity itself** — dogfooding has already found and fixed three flaky root causes (most recently a scroll-triggered entrance animation; see 0.11.1) |
 
@@ -615,9 +615,16 @@ unaffected and works as usual).
    element, both design nodes share it (`auto-shared`): the frame
    is compared on background, padding, corner radius and size, the text on font, color and content
    (text nodes are never compared on size or position, so those are not reported twice) (2.5.0)
-4. **Manual fallback**: add `data-parity="Layer Name"` in your HTML, or write
+4. **Pictures and icons** (`auto-picture`): a photo or an icon has no text, and its layer is usually called
+   `image 13`. Parity looks only inside the element its nearest matched ancestor got. It takes the one
+   `<img>`, `<svg>`, `<picture>`, `<video>` or `<canvas>` there whose size fits (each axis within 4px or
+   10%); failing that, if that element is the size the design says, the last picture left when the design and
+   the page have exactly one each, so a wrongly sized picture is reported instead of listed as unmatched. Order is never used: two that look alike stay
+   unmatched. A Figma icon is a frame around vectors, and the frame stands for the icon — the vectors
+   inside stay in the unmatched list. CSS background images and icon fonts are not recognized
+5. **Manual fallback**: add `data-parity="Layer Name"` in your HTML, or write
    `{ "Layer Name": "CSS selector" }` in `parity.map.json`
-5. Still no match → **honestly listed as unmatched**, so you only fill in what genuinely needs a human.
+6. Still no match → **honestly listed as unmatched**, so you only fill in what genuinely needs a human.
    A text node whose text is nowhere on the page is reported as `text-not-found` (the element is
    missing), not as an ambiguity — and `gate.failOnUnmatched` can fail the gate on it
 
@@ -884,7 +891,7 @@ Action inputs: `config` / `target` / `working-directory` / `version` / `figma-to
 - **Unknown keys** — consumers must ignore keys they do not recognize. Within 2.x, `report.json` only *gains* fields; existing keys are never removed, renamed or given a different type (that would be 3.0). Closed sets below never gain members within 2.x either.
 - `severity` — **closed set** (spelling and membership frozen): `none` / `minor` / `medium` / `serious` / `critical`. `status`: `mismatch` / `missing`.
 - `unmatched[].reason` — **open set**: parsers must tolerate unknown values; known spellings never change. Currently: `no-anchor`, `ambiguous-or-missing-text`, `text-not-found`, `randomized-id`, `size-implausible`, `ambiguous-name`.
-- `nodes[].matchedBy` — **open set**, same rule. Currently: `selector`, `explicit`, `auto-text`, `auto-name`, `auto-container`, `auto-shared`.
+- `nodes[].matchedBy` — **open set**, same rule. Currently: `selector`, `explicit`, `auto-text`, `auto-name`, `auto-container`, `auto-shared`, `auto-picture`.
 - `extras` (per report, `compare.extras`) — `null` when the list is off (the default, `check --reverse`, and every report written before the field existed); otherwise `{ "total": n, "items": [{ "selector", "tag", "box" }] }`, where `total: 0` with empty `items` means "on, nothing found". `items` is sorted largest first and capped at 20 per page; `total` counts them all. Items carry no element text. Never affects the gate or the score.
 - `nodes[].diffs[].accepted` (2.5.0) — the reason from the config's `accept` entry that took this gap; such a gap is always `"soft": true`. The key is **absent** when the gap was not accepted, so reports from configs without `accept` are byte-for-byte what they were.
 - `fontsNotLoaded` (per report, 2.5.0) — web fonts the page uses that did not load, as `"family weight style"` (at most 20), or `null` when everything loaded (and in every report written before the field existed). Capture waits up to 3 s for `document.fonts.ready` first; a face still `loading` after that, or in `error` (wrong URL, blocked, CORS), is listed. Fonts that are declared but never used are not downloaded and never listed. When it is set, text was measured with a fallback font, so `check` and the Markdown report say so: the text gaps on that page may all come from this one cause. Never affects the gate or the score.

@@ -4,10 +4,10 @@
 
 ## 未發佈
 
-**升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,
-以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。設定檔與六個凍結面都沒動。
-*Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, so some nodes that used to be
-unmatched are matched and compared for the first time; real differences on them show up as new.*
+**升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,圖片與圖示也開始配對,
+以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。設定檔沒動,六個凍結面只有加法。
+*Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, and pictures and icons are matched
+too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new.*
 
 - **新增:同一段文字頁面上有好幾個時,看它在哪一區**(配對規則演進,minor;`matchedBy` 仍是 `auto-text`,沒有新值)。
   三張卡片各有一個「了解更多」,以前只能靠圖層名分辨,分不出來就列 `ambiguous-or-missing-text`。現在卡片配好了,就留下在那張卡片裡面的那一個,
@@ -23,6 +23,27 @@ unmatched are matched and compared for the first time; real differences on them 
     兩例都仍列在未配對)。語料的設計檔是從網頁反向產生的,結構本來就一致,分數變好不等於真實 Figma 變準。
   *When several elements share a text, Parity now keeps the one inside the element its nearest matched ancestor got (each card's "Learn more"
   finds its own card). It still refuses to guess: two identical texts in one region, two design nodes left with the same element, or no matched ancestor stay unmatched.*
+
+- **新增:圖片與圖示的配對**(`nodes[].matchedBy` 多一個值 `auto-picture`,開放集合的加法;minor)。
+  照片和圖示沒有文字,圖層名又常是 `image 13`,以前多半列 `no-anchor`,圖片做錯大小完全看不到。現在看它在哪一區:最近一個已配對祖先裡面,
+  大小對得上的圖片只有一張就配;不然區域一樣大,而且設計與頁面這一區都只剩一張時也配,做錯大小才報得出來。不看順序,分不出來的照樣不配。
+  - **Figma 的圖示是「框包向量」,由框代表**:真實的按鈕是 `Icon` 16×16 → `Add` 16×16 → `Vector` 8×8,頁面上只有一個 16×16 的 `<svg>`。
+    裡面的向量從來不拿去配(會報假的尺寸落差),照樣留在未配對清單。有底色、邊框或留白的框是放圖示的按鈕,往裡面找;一排圖示各算各的;
+    幾層一樣大時選尺寸固定的那層(隨內容縮放的尺寸不比)。
+  - 沒有框包著的純色矩形或向量說不準是什麼,不配,但會讓「只剩一張」不成立。圖片的圓角由外面一樣大的框裁切時,配那個框。CSS 背景圖與圖示字型認不出來。
+  - `DesignNode` 多選填的 `hasImageFill`(有沒有圖片填色),Figma 與 `.fig` 會填;快照不寫,既有快照逐位元相同。
+  - **實測**(同一份語料,跟只有上一條的 master 比):基準頁配對正確條件 A 5,859 → 6,114(80.7% → 84.2%)、條件 B 5,134 → 5,389(63.5% → 66.6%),
+    配錯維持 12 與 54。假硬落差 A 維持 0,B 130 → 133,多的 3 條是跟著配上的容器報間距,會紅的頁面數不變。
+    良性變化下只有條件 B 的「換字型」多紅一頁(17 → 18):兩個放圖示的按鈕現在配上了,字變寬,按鈕也跟著變寬。
+  - 植入錯誤(3,176 例)直接回報多 85 例、少 0 例,「會擋」多 40 例、少 0 例。改尺寸的直接回報 A 22 → 49、B 0 → 24(各 102 例)。
+    這些頁面上的圖片配對約 3.7 萬次,錯 2 次。語料的設計檔是從網頁反向產生的,一張圖就是一個圖層,沒有框包向量的結構。
+  - **真實設計稿上幫助很小**:Ant Design 的 Figma 設計檔 57 個整頁畫面對它的 4.x 官網,29,036 個設計節點裡配上的 1,692 → 1,704,
+    新配的圖片 9 張(8 對 1 錯,錯的那張是外層先被圖層名規則配錯),硬落差 1,229 → 1,234,紅燈頁數不變。設計稿裡的圖片與圖示約 4,300 個,
+    多數沒配上:同一區裡有好幾個一樣大的,或外層還沒配好。**語料的進步幅度不能當成真實設計稿的進步幅度。**
+  *Photos and icons now match without text or a telling layer name: inside the element the nearest matched ancestor got, Parity takes the only picture
+  whose size fits, or, in a region of the same size, the last one left on both sides, so a wrongly sized picture is reported. A Figma icon is a frame around vectors; the frame stands
+  for it and the vectors inside are never compared. Order is never used, and look-alikes stay unmatched.
+  On real designs the gain is small so far: 57 full-page frames of the Ant Design Figma file against its 4.x site gained 9 picture matches (8 correct).*
 
 - **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
   @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。

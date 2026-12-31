@@ -65,7 +65,7 @@
 | 比對維度 | 尺寸、內距、間距、字體、顏色(CIEDE2000 ΔE)、相對位置——**刻意不比絕對座標**(彈性版面下必然誤報)——另有只提醒、不擋的軟落差:文字、字型、邊框、外框、陰影、漸層、圖片內容與顏色、文字跑出容器 |
 | 設計來源 | 5 種:Figma API、Figma `.fig` 檔(不走 API)、畫面快照、圖片 + 標註(像素取樣,任何工具匯出 PNG 即可)、JSON |
 | 實作端 | 網頁(含 **Shadow DOM / 同源 iframe / RWD 多斷點**)+ **Electron**(以 CDP attach 活視窗) |
-| 測試 | **1815 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
+| 測試 | **1836 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
 | CI 實證 | GitHub Action 以**外部 repo 跑真實 PR** 驗證:擋 PR、自動留言(原地更新不洗版)、baseline 回歸把關 |
 | 真實驗證 | **cornhsu.com 全站 26 頁由 Parity 自己守門**——dogfooding 已揪出並修掉三個 flaky 根因(最新一個:捲動觸發的進場動畫,見 0.11.1) |
 
@@ -438,8 +438,9 @@ route 只是報告上的標籤,取好認的名字就行。frame 尺寸 ≠ 想�
 1. **自動文字錨定**:設計 TEXT 文字 ↔ 頁面文字(唯一才配;多個同文字時先用圖層名、再看它在哪一區:留下在「最近一個已配對祖先」那個元素裡面的,所以每張卡片的「了解更多」會對到自己那張。兩個設計節點只剩同一個元素可選時兩個都不配,不拿順序猜)
 2. **圖層名 ↔ id / class / aria-label**(沒有 aria-label 時改看 `data-testid`):`CTA Button` 自動對上 `class="cta-button"`,行內 `<svg>` 圖示的 class 也算(2.5.0;以前讀不到 SVG 的 class)。唯一才配:同名而且大小合理的元素有好幾個時,先留下在「最近一個已配對祖先」那個元素裡面的,再留下包住最多已配對內容的;還剩不只一個,就列為 `ambiguous-name`,不拿第一個(2.5.0 以前拿文件順序的第一個)
 3. **容器推論**:配不到的容器,用已配對的子孫反推(純結構,不猜):從它們的最近共同祖先往外,挑大小最接近設計框的那一層。碰到已經代表別的設計節點、或裡面有別的已配對節點的那層就停;一樣近時留裡面那層;沒有一層大小合理就不配(2.5.0;以前一律配最近共同祖先,常常是有內距的裡面那層)。只包一段字的框(設計稿把按鈕畫成框包字),配到字所在的元素或外面那層 wrapper,挑大小最接近框的(每一軸差 4px 或 10% 以內;兩層一樣近、或字的元素裡面只有一層而且那層也對得上時不配)。挑到字的元素本身時,兩個設計節點共用它(`auto-shared`):框比背景色、內距、圓角、尺寸,字比字體、顏色、內容(文字節點本來就不比尺寸與位置,這兩項不會重複報)(2.5.0)
-4. **手動補漏**:HTML 加 `data-parity="圖層名"`,或 `parity.map.json` 寫 `{ "圖層名": "CSS selector" }`
-5. 配不到 → **誠實列進未配對清單**(真正需要人補的才補)。文字節點的文字整頁都找不到時,原因是 `text-not-found`(元件不見),而不是「分不出來」——`gate.failOnUnmatched` 可以拿它擋 PR
+4. **圖片與圖示**(`auto-picture`):照片和圖示沒有文字,圖層名又常常是 `image 13`,所以看它在哪一區:只看「最近一個已配對祖先」那個元素裡面的 `<img>`、`<svg>`、`<picture>`、`<video>`、`<canvas>`。大小對得上的(每一軸差 4px 或 10% 以內)只有一個,就配它;不然那個元素跟設計一樣大,而且設計與頁面這一區都只剩一張時也配,這樣圖片做錯大小會報出來,而不是列在未配對。不看順序,分不出來的就不配。Figma 的圖示是「框包向量」,由框代表整個圖示,裡面的向量照樣留在未配對清單。CSS 背景圖與圖示字型認不出來
+5. **手動補漏**:HTML 加 `data-parity="圖層名"`,或 `parity.map.json` 寫 `{ "圖層名": "CSS selector" }`
+6. 配不到 → **誠實列進未配對清單**(真正需要人補的才補)。文字節點的文字整頁都找不到時,原因是 `text-not-found`(元件不見),而不是「分不出來」——`gate.failOnUnmatched` 可以拿它擋 PR
 
 ## 設計稿沒有的元素(`compare.extras`)
 
@@ -644,7 +645,7 @@ action 輸入:`config` / `target` / `working-directory` / `version` / `figma-tok
 - **未知的 key** — 消費端必須忽略不認得的 key。2.x 之內 `report.json` 只會**新增**欄位,既有的 key 不刪、不改名、不改型別(那是 3.0 的事)。下面的封閉集在 2.x 之內也不會多成員。
 - `severity` — **封閉集**(拼寫與成員都凍結):`none` / `minor` / `medium` / `serious` / `critical`;`status`:`mismatch` / `missing`。
 - `unmatched[].reason` — **開放集合**:解析端必須容忍未知值;已知值拼寫不變。目前:`no-anchor`、`ambiguous-or-missing-text`、`text-not-found`、`randomized-id`、`size-implausible`、`ambiguous-name`。
-- `nodes[].matchedBy` — **開放集合**,同規則。目前:`selector`、`explicit`、`auto-text`、`auto-name`、`auto-container`、`auto-shared`。
+- `nodes[].matchedBy` — **開放集合**,同規則。目前:`selector`、`explicit`、`auto-text`、`auto-name`、`auto-container`、`auto-shared`、`auto-picture`。
 - `extras`(每份報告,`compare.extras`)— 沒開時是 `null`(預設、`check --reverse`、以及這個欄位出現之前寫的所有報告);開了是 `{ "total": n, "items": [{ "selector", "tag", "box" }] }`,`total: 0` 加上空的 `items` 表示「開了、沒有」。`items` 依面積由大到小,每頁最多 20 筆;`total` 是全部的數量。不帶元素文字。永遠不影響 gate 與分數。
 - `nodes[].diffs[].accepted`(2.5.0)— 收下這條落差的 `accept` 條目寫的原因;有這個欄位的落差一定是 `"soft": true`。沒被收下的落差**不寫這個 key**,所以沒用 `accept` 的設定檔,報告一個位元組都不變。
 - `fontsNotLoaded`(每份報告,2.5.0)— 頁面要用、卻沒載到的 web font,寫成 `"字型名 粗細 樣式"`(最多 20 個);都載到了是 `null`(這個欄位出現之前寫的報告也是)。擷取前先等 `document.fonts.ready` 最多 3 秒,之後還是 `loading`、或是 `error`(網址錯、被擋、CORS)的就列出;宣告了沒用到的字型不會下載,不列。有值時文字是用替代字型量的,`check` 與 Markdown 報告會明講:這一頁的文字落差可能全是這一個原因。永遠不影響 gate 與分數。

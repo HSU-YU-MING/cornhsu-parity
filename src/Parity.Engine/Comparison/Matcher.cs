@@ -18,6 +18,7 @@ public sealed record MatchResult(
 ///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(唯一才配;多個同文字時先用圖層名、再看它在哪一區,仍不硬湊)
 ///   3. 圖層名 ↔ DOM id / class / aria-label / data-testid(唯一才配;多個同名時看它在哪一區、裡面有什麼,仍分不出就 ambiguous-name)
 ///   4. 容器推論:配不到的容器,用「已配對子孫的最近共同祖先(LCA)」反推——純結構、不猜
+///   5. 圖片與圖示:這一區只有一張大小對得上,或設計與頁面這一區都只剩一張(auto-picture)
 /// 配不到 → 誠實進未配對清單,不假裝全對上。文字節點的文字整頁都找不到(擷取端有給整頁文字時才判斷)
 /// → text-not-found:元件不見或文字被改掉,而不是「有但分不出來」。
 /// </summary>
@@ -238,8 +239,96 @@ public static class Matcher
                 : TextNotFound(d) ? "text-not-found"            // 文字整頁都沒有:元件不見,比「分不出來」更有用
                 : "ambiguous-name"));
 
+        // --- 第 5 關:圖片與圖示——沒有文字、圖層名又對不上,靠它在哪一區(跟重複的文字同一個原則)---
+        // 先看大小:這一區只有一張圖的大小對得上;再看數量:區域一樣大,而且設計與頁面這一區都只剩一張圖(圖的大小不同也配,尺寸做錯才報得出來)。
+        // 兩種都是「唯一才配」,不看順序。設計端的圖示整組算一張(DesignPictures),說不準的圖形會讓「只剩一張」不成立。
+        List<DesignPicture>? pictures = null;
+        bool PairPictures()
+        {
+            if (pending.Count == 0) return false;
+            pictures ??= DesignPictures.Find(designRoot);
+            var any = false;
+            while (PairRound(bySize: true) || PairRound(bySize: false)) any = true;
+            return any;
+        }
+
+        bool PairRound(bool bySize)
+        {
+            var left = pictures!.Select(Unmatched).OfType<DesignPicture>().ToList();
+            var claims = new Dictionary<RenderedNode, List<DesignNode>>(ReferenceEqualityComparer.Instance);
+            foreach (var picture in left)
+            {
+                if (picture.Layers.Count == 0) continue;
+                var near = parentOf.GetValueOrDefault(picture.Root);
+                while (near is not null && !matchedByDesign.ContainsKey(near.Id)) near = parentOf.GetValueOrDefault(near);
+                if (near is null) continue; // 沒有區域就沒有線索
+
+                var free = matchedByDesign[near.Id].DescendantsAndSelf().Skip(1)
+                    .Where(r => DesignPictures.IsPictureElement(r) && r.Box.W * r.Box.H > 1 && !r.DescendantsAndSelf().Any(taken.Contains)).ToList();
+                if (bySize) free = free.Where(r => picture.Layers.Any(l => FitsBox(l.Box, r.Box))).ToList();
+                // 「只剩一張」要兩邊的區域一樣大才算數:區域大小不同,多半是頁面那一塊已經改版,剩下的那張不一定是同一張
+                // (真實設計稿實測:「Actions ▾」改版成「Actions」加「…」按鈕,▾ 會配到 …,外層容器跟著配錯)
+                else if (!FitsBox(near.Box, matchedByDesign[near.Id].Box) || left.Count(p => IsUnder(p.Root, near)) != 1) continue;
+
+                // <picture> 包 <img> 是同一張圖:只數最外層,配的時候挑最接近的那個
+                var tops = free.Where(r => !chainOf[r].SkipLast(1).Any(a => free.Contains(a, ReferenceEqualityComparer.Instance))).ToList();
+                if (tops.Count != 1) continue;
+                if (PictureLayer(picture, tops[0], bySize) is not { } layer || !SizePlausible(layer, tops[0])) continue;
+
+                var element = RoundedWrapper(layer, free.OrderBy(r => BoxDistance(layer.Box, r.Box)).ThenByDescending(r => chainOf[r].Count).First());
+                if (!claims.TryGetValue(element, out var claimants)) claims[element] = claimants = [];
+                claimants.Add(layer);
+            }
+
+            var progressed = false;
+            foreach (var (element, claimants) in claims)
+            {
+                // 兩張設計圖搶同一張頁面圖:分不出來,都不配。圖層要還在未配對清單裡
+                if (claimants.Count != 1 || pending.RemoveAll(t => ReferenceEquals(t.Node, claimants[0])) == 0) continue;
+                Pair(claimants[0], element, "auto-picture");
+                progressed = true;
+            }
+            return progressed;
+        }
+
+        // 一張圖還沒配的部分:只放一個圖示的按鈕,按鈕那層配好了,裡面的圖示還沒配。已經配好的整張拿掉
+        DesignPicture? Unmatched(DesignPicture picture)
+        {
+            bool Settled(DesignNode n) => n.DescendantsAndSelf().Any(x => matchedByDesign.ContainsKey(x.Id));
+            if (!Settled(picture.Root))
+                return picture;
+            // 外層已經配到頁面上的圖片本身:整張都有著落了
+            if (picture.Root.DescendantsAndSelf().Any(x => matchedByDesign.TryGetValue(x.Id, out var r) && DesignPictures.IsPictureElement(r)))
+                return null;
+            var layers = picture.Layers.Where(l => !Settled(l)).ToList();
+            return layers.Count == 0 ? null : new DesignPicture(layers[0], layers);
+        }
+
+        bool IsUnder(DesignNode n, DesignNode ancestor)
+        {
+            for (var p = parentOf.GetValueOrDefault(n); p is not null; p = parentOf.GetValueOrDefault(p))
+                if (ReferenceEquals(p, ancestor)) return true;
+            return false;
+        }
+
+        // Figma 的圓角畫在圖片自己身上,網頁常由外面一樣大的框裁切:圖片本身沒有這個圓角、而那個框有,就配那個框,不然會報假的圓角落差
+        RenderedNode RoundedWrapper(DesignNode layer, RenderedNode element)
+        {
+            if (layer.CornerRadius is not > 0 || SameRadius(element)) return element;
+            var chain = chainOf[element];
+            for (var i = chain.Count - 2; i >= 1; i--)
+            {
+                if (chain[i].Children.Count != 1 || taken.Contains(chain[i]) || BoxDistance(chain[i].Box, element.Box) > 1) break;
+                if (SameRadius(chain[i])) return chain[i];
+            }
+            return element;
+
+            bool SameRadius(RenderedNode r) => r.CornerRadius is { } actual && Math.Abs(actual - layer.CornerRadius.Value) <= 1;
+        }
+
         // 第 3.5、4 關配好的框與容器是新的區域,裡面重複的文字可能因此分得出來;文字配上了,又可能救回更多框與容器。
         // 所以兩關跑完再看一次重複的文字,有進展就再跑一輪
+        // 圖片關(PairPictures)排在最後:它要等區域都配好,配上的圖片又能給容器推論當線索
         do
         {
             // --- 第 3.5 關:框 + 文字,網頁上是同一個元素(2.5.0)---
@@ -286,7 +375,7 @@ public static class Matcher
                 }
             }
         }
-        while (PairRepeatedText());
+        while (PairRepeatedText() || PairPictures());
 
         foreach (var (node, reason) in pending)
             unmatched.Add(new UnmatchedNode(node.Name, node.Id,
@@ -360,6 +449,25 @@ public static class Matcher
         var most = held.Max(h => h.Count);
         return most == 0 ? options : held.Where(h => h.Count == most).Select(h => h.Node).ToList();
     }
+
+    /// <summary>
+    /// 圖示的哪一層代表它:大小對得上的那一層。
+    /// 一樣近時先取尺寸固定的那層:真實設計稿的外層常設成隨內容縮放(HUG),那種尺寸不比,配了就看不出圖示做錯大小;再取外層。都對不上時,幾層一樣大才敢說「尺寸做錯了」;
+    /// 大小不一(外框 40、圖示 24)就不知道頁面該是哪一個,不配。
+    /// </summary>
+    private static DesignNode? PictureLayer(DesignPicture picture, RenderedNode element, bool bySize)
+    {
+        var ordered = picture.Layers.OrderBy(l => Math.Round(BoxDistance(l.Box, element.Box)))
+            .ThenByDescending(l => DiffEngine.IsFixedSize(l.LayoutSizingHorizontal) && DiffEngine.IsFixedSize(l.LayoutSizingVertical)).ToList();
+        if (ordered.FirstOrDefault(l => FitsBox(l.Box, element.Box)) is { } fitting) return fitting;
+        return !bySize && ordered.All(l => BoxDistance(l.Box, ordered[0].Box) <= 1) ? ordered[0] : null;
+    }
+
+    private static double BoxDistance(Box a, Box b) => Math.Abs(a.W - b.W) + Math.Abs(a.H - b.H);
+
+    /// <summary>每一軸差在 4px 或 10% 以內,跟第 3.5 關同一個標準。</summary>
+    private static bool FitsBox(Box design, Box actual)
+        => Math.Abs(design.W - actual.W) <= Math.Max(4, design.W * 0.1) && Math.Abs(design.H - actual.H) <= Math.Max(4, design.H * 0.1);
 
     /// <summary>設計節點在哪一區:最近一個已配對的設計祖先配到的元素;一個都沒有就是 null。</summary>
     private static RenderedNode? RegionOf(
