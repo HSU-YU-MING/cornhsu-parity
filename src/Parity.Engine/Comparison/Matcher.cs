@@ -15,7 +15,7 @@ public sealed record MatchResult(
 /// <summary>
 /// 節點配對(規畫書 4.7)——以設計端為錨,自動優先、只補漏:
 ///   1. 手動錨點(map 檔或 data-parity,擷取端已標成 ExplicitMatch)→ 最高優先
-///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(唯一才配;多個同文字時先用圖層名、再看它在哪一區,仍不硬湊)
+///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(兩邊都唯一才配;多個同文字時先用圖層名、再看它在哪一區,仍不硬湊)
 ///   3. 圖層名 ↔ DOM id / class / aria-label / data-testid(唯一才配;多個同名時看它在哪一區、裡面有什麼,仍分不出就 ambiguous-name)
 ///   4. 容器推論:配不到的容器,用「已配對子孫的最近共同祖先(LCA)」反推——純結構、不猜
 ///   5. 圖片與圖示:這一區只有一張大小對得上,或設計與頁面這一區都只剩一張(auto-picture)
@@ -110,6 +110,13 @@ public static class Matcher
         // 同一段文字頁面上有好幾個、圖層名也分不出來的:記下候選,等區域配好了再看它在哪一區(PairRepeatedText)
         var repeated = new List<(DesignNode Node, List<RenderedNode> Options)>();
 
+        // 設計稿自己也有好幾份同樣的字:還沒配的有幾份。比頁面上剩的元素多,就是不知道哪一份沒有對應的元素——
+        // 先到先得等於拿圖層順序猜(真實設計稿實測:判斷得了對錯的 24 個錯 17 個)。留給 PairRepeatedText 看區域
+        var copiesLeft = remaining
+            .Where(d => !string.IsNullOrWhiteSpace(d.Characters))
+            .GroupBy(d => TextFingerprint(d.Characters!), StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.Count(), StringComparer.OrdinalIgnoreCase);
+
         var stillRemaining = new List<DesignNode>();
         foreach (var d in remaining)
         {
@@ -122,9 +129,17 @@ public static class Matcher
                 var free = hits!.Where(h => !taken.Contains(h)).ToList();
                 // <p><span>Hello <b>world</b></span></p>:p 和 span 的文字一樣,是同一段,取最裡面的
                 if (split) free = free.Where(h => !free.Any(o => !ReferenceEquals(o, h) && h.DescendantsAndSelf().Skip(1).Contains(o))).ToList();
+                var copy = TextFingerprint(d.Characters!);
+                if (free.Count > 0 && free.Count < copiesLeft[copy])
+                {
+                    repeated.Add((d, free));
+                    stillRemaining.Add(d);
+                    continue;
+                }
                 if (free.Count == 1) // 唯一才配
                 {
                     Pair(d, free[0], "auto-text");
+                    copiesLeft[copy]--;
                     continue;
                 }
                 // 多個同文字:若剛好一個候選的 id/class/aria 對得上圖層名 → 用它消歧
@@ -136,6 +151,7 @@ public static class Matcher
                     if (named.Count == 1)
                     {
                         Pair(d, named[0], "auto-text");
+                        copiesLeft[copy]--;
                         continue;
                     }
                 }
