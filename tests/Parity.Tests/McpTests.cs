@@ -306,6 +306,23 @@ public class McpTests
         Assert.False(File.Exists(dir.File(".parity", "suggestions.json")));
     }
 
+    [Theory]
+    [InlineData(@"C:\Users\me\我的 專案 (2)\parity.config.json", true)]
+    [InlineData("/home/me/app_1/parity.config.json", true)]
+    [InlineData("/tmp/$(touch x)/parity.config.json", false)]
+    [InlineData("/tmp/`id`/parity.config.json", false)]
+    [InlineData("/tmp/a\" ; id ; \"/parity.config.json", false)]
+    [InlineData("/tmp/a\u201d; id/parity.config.json", false)] // PowerShell 把彎引號也當引號
+    [InlineData("/tmp/%PATH%!x!/parity.config.json", false)]
+    [InlineData("/tmp/a\nid/parity.config.json", false)]
+    public void The_command_to_paste_never_carries_characters_a_shell_would_run(string path, bool included)
+    {
+        var text = McpTools.AskForReview(path);
+
+        Assert.Contains("`parity map", text);
+        Assert.Equal(included, text.Contains(path));
+    }
+
     [Fact]
     public async Task A_whole_number_written_as_a_float_is_accepted()
     {

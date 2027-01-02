@@ -591,9 +591,15 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         };
     }
 
-    /// <summary>請人確認提議。指令帶完整的設定檔路徑:使用者的終端機不一定開在專案資料夾。</summary>
-    private static string AskForReview(string configPath)
-        => $"Ask the user to run `parity map --config \"{configPath}\"` in a terminal and accept or reject the proposals. Nothing changes until " +
+    /// <summary>
+    /// 請人確認提議。指令帶完整的設定檔路徑:使用者的終端機不一定開在專案資料夾。
+    /// 使用者會整行照貼,所以路徑只准普通字元:資料夾叫 <c>$(…)</c> 時,雙引號擋不住 shell 執行它。有別的字元就不放進指令。
+    /// </summary>
+    internal static string AskForReview(string configPath)
+        => (configPath.All(c => char.IsLetterOrDigit(c) || @" \/:._-()".Contains(c))
+               ? $"Ask the user to run `parity map --config \"{configPath}\"` in a terminal"
+               : "Ask the user to run `parity map` in a terminal, from the folder that holds the config file") +
+           " and accept or reject the proposals. Nothing changes until " +
            "they do; do not write them into the map file yourself. Once they are done, call parity_check.";
 
     // ---------- 共用:設定檔、清單 ----------
