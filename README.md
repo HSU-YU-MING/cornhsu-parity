@@ -70,7 +70,7 @@ PR comment, updating the same comment rather than adding new ones.
 | Compared properties | Size, padding, spacing, typography, color (CIEDE2000 ΔE), relative position — **absolute coordinates are deliberately excluded** (they are guaranteed false positives in a flexible layout) — plus soft hints that never gate: text, fonts, borders, outlines, shadows, gradients, image content and color, and text that slips out of its container |
 | Design sources | 5: the Figma API, a Figma `.fig` file (no API), a rendering snapshot, an image + annotations (pixel sampling — any tool that exports a PNG works), or JSON |
 | Implementation sources | The web (including **shadow DOM, same-origin iframes, and multiple responsive breakpoints**) plus **Electron** (attached to the live window over CDP) |
-| Tests | **1843**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
+| Tests | **1852**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
 | Proven in CI | The GitHub Action is validated by **real PRs in an external repo**: blocking the PR, commenting automatically (updating in place), and baseline regression gating |
 | Proven in production | **All 26 pages of cornhsu.com are gated by Parity itself** — dogfooding has already found and fixed three flaky root causes (most recently a scroll-triggered entrance animation; see 0.11.1) |
 
@@ -785,6 +785,10 @@ parity map              # Interactive matching: click an unmatched layer → cli
                         #   screenshot → writes parity.map.json
 ```
 
+When several layers share a name, `parity map` stores the node id instead (`"id:12:34": "#hero > img"`);
+you can write such keys by hand too. Matches proposed by an AI agent wait in the same view until you
+accept or reject them (see [From an AI agent](#from-an-ai-agent-parity-mcp-experimental)).
+
 - A gap list sorted by severity, with exact numbers, color swatches and ΔE
 - A screenshot overlay: solid = implementation box (colored by severity), blue dashed = design
   box, red dashed = unmatched
@@ -811,6 +815,15 @@ Start it in the project folder, or pass `--config <path>`.
 | `parity_list_targets` | The pages in the config, the design source, the gate, and whether a report exists. Opens no browser. |
 | `parity_check` | Runs the check (optionally one `target`, or `baseline: true` for regression mode). Returns the verdict — `pass` / `fail` / `untrusted`, with the exit code `parity check` would give — the score, the most important gaps (`limit`, default 20) with a suggested CSS fix each, unmatched nodes, and a `next` sentence saying what to do. Writes `.parity/report.json`. |
 | `parity_get_report` | Pages through the last report without re-running: `route`, `prop`, `minSeverity`, `includeSoft`, `offset`, `limit`. |
+| `parity_match_context` | The design layers or the page elements of one target as a tree (`part`: `design` / `page`), one line per node with text, box and what is already matched. Pages through with `offset` and `limit`. |
+| `parity_suggest_matches` | Proposes which page element an unmatched layer corresponds to, with a confidence and a reason. Saves to `.parity/suggestions.json`; **nothing changes until a person accepts it** in `parity map`. |
+
+**Letting an agent fill in the matches.** Ask it something like *"propose matches for the layers Parity could not
+match on /pricing"*, then run `parity map`: each proposal shows where it points, and you accept them one by one or
+all high-confidence ones at once. Accepted ones go into the map file, so later checks compare numbers only and need
+no agent. In a small blind test (3 pages, design files generated from the pages) 233 of 244 high-confidence proposals
+were right and the misses were one wrapper off; of the less confident ones only 27 of 130 were. A page can take tens of
+thousands of tokens, so do it once when you set a page up.
 
 - Results come as `structuredContent` and as the same JSON in a text block. Bad arguments, a broken
   config or a missing browser come back as tool errors (`isError`) with a `next` hint, not as protocol errors.

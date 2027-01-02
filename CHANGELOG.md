@@ -63,6 +63,20 @@ too, so some nodes that used to be unmatched are compared for the first time; re
   *The same first-come-first-served problem is fixed for layer names: when several layers share a name and the page has fewer matching elements,
   Parity needs evidence (the same matched region, or matched content inside) before pairing, otherwise the layers are listed as `ambiguous-name`.*
 
+- **新增(實驗性):讓 AI agent 提對應、由人確認**。規則配不到的圖層(好幾個同名的 `Frame 12`、整排一樣的圖示),agent 看得懂內容就認得出來。
+  `parity mcp` 多兩個工具:`parity_match_context` 給設計與頁面兩棵樹(文字、大小、已經配好的),`parity_suggest_matches` 收 agent 提的對應。
+  提議存在 `.parity/suggestions.json`,**在人接受之前不影響任何結果**;打開 `parity map` 會列出來,點一筆看它指到哪裡,逐筆或整批接受高信心的,
+  接受了才寫進 map 檔,之後的 check 照舊只比數字、不需要 agent。agent 只回元素編號,selector 由 Parity 自己的擷取查出來。
+  - **map 檔的鍵可以用節點 id**(加法):`"id:12:34": "#hero > img"`。設計稿有好幾個同名圖層時,用名字指不出是哪一個;
+    `parity map` 遇到同名的圖層也自動改存 id(以前會配到順序在前面的那一個)。別的畫面的 id 條目不會互相干擾。
+  - **實測**(盲測,agent 看不到答案):3 個非作者網頁(設計檔由網頁反向產生、圖層名換成 Figma 預設命名)上,只收高信心的提議,配對正確 55.6% → 85.6%,
+    配錯 3 → 21 個。高信心的 244 個對 233 個,錯的全是差一層外框;中低信心的 130 個只對 27 個,所以整批接受只有高信心的。
+    樣本很小,而且不是人畫的設計稿。一頁大約用掉 7 萬個 token,適合設定時做一次。
+  - 接受之後配上的節點變多,會比到以前沒比的東西,可能出現新的落差。
+  *New and experimental: an AI agent can propose matches over `parity mcp` (`parity_match_context`, `parity_suggest_matches`). Proposals wait in
+  `.parity/suggestions.json` and change nothing until a person accepts them in `parity map`; only then are they written to the map file.
+  Map file keys may now be node ids (`"id:12:34"`), which `parity map` uses when several layers share a name.*
+
 - **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
   @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。
 

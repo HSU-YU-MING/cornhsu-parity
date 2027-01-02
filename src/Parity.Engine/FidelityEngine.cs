@@ -40,6 +40,7 @@ public sealed class FidelityEngine(IDesignSource design, IImplementationSource i
                 ViewportWidth = (int)Math.Ceiling(designTree.Box.W),
                 ViewportHeight = implRef.ViewportHeight ?? (int)Math.Ceiling(designTree.Box.H),
             };
+        implRef = implRef with { MapSelectors = Matcher.MapSelectorsFor(designTree, implRef.MapSelectors) };
         var renderedTree = await _impl.CaptureAsync(implRef, ct);
         var renderedOrigin = renderedTree.Box; // body 在頁面上的原始位置(截圖疊框要加回這個位移)
         renderedTree = Normalizer.NormalizeRendered(renderedTree);

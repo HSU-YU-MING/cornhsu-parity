@@ -195,10 +195,19 @@ public sealed class ScanSession : IAsyncDisposable
     public DateTimeOffset? LastMapSaveAt { get; private set; }
 
     /// <summary>把一筆「圖層名 → selector」寫進 map 檔(parity map 的儲存動作)。</summary>
-    public void SaveMapping(string designLayer, string selector)
+    public void SaveMapping(string designLayer, string selector) => SaveMappings([(designLayer, selector)]);
+
+    /// <summary>map 檔的鍵:圖層名在這幾個畫面裡只有一個就用名字(人讀得懂),有好幾個同名的就用 <c>id:</c> 加節點 id。</summary>
+    internal static string MapKeyFor(IEnumerable<TargetScan> scans, string designId, string designLayer)
+        => scans.Sum(s => s.Result.DesignTree.DescendantsAndSelf().Count(n => string.Equals(n.Name, designLayer, StringComparison.OrdinalIgnoreCase))) > 1
+            ? Parity.Engine.Comparison.Matcher.IdKeyPrefix + designId
+            : designLayer;
+
+    /// <summary>一次寫好幾筆(接受一批提議),map 檔只重寫一次。</summary>
+    public void SaveMappings(IEnumerable<(string Key, string Selector)> entries)
     {
         var map = LoadMapFile() ?? [];
-        map[designLayer] = selector;
+        foreach (var (key, selector) in entries) map[key] = selector;
         LastMapSaveAt = DateTimeOffset.UtcNow;
         File.WriteAllText(MapFilePath, JsonSerializer.Serialize(map,
             new JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }));

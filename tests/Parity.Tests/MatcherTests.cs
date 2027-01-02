@@ -8,6 +8,27 @@ namespace Parity.Tests;
 public class MatcherTests
 {
     [Fact]
+    public void An_id_key_in_the_map_points_at_one_of_several_layers_with_the_same_name()
+    {
+        var design = Design("1", "frame", children: [Design("1:2", "like"), Design("1:3", "like")]);
+        var page = Rendered("body", children: [Rendered("#a", explicitMatch: "id:1:3")]);
+
+        var pair = Assert.Single(Matcher.Match(design, page).Pairs);
+        Assert.Equal(("1:3", "explicit"), (pair.Design.Id, pair.MatchedBy));
+    }
+
+    [Fact]
+    public void Map_entries_for_layers_of_another_frame_are_left_out()
+    {
+        // 擷取端一個元素只記一個名字:兩頁共用的頁首,另一頁的 id 條目會把這一頁的蓋掉
+        var design = Design("1", "frame", children: [Design("1:2", "nav")]);
+        var map = new Dictionary<string, string> { ["id:1:2"] = "header", ["nav"] = "header", ["id:9:9"] = "header" };
+
+        Assert.Equal(["nav", "id:1:2"], Matcher.MapSelectorsFor(design, map)!.Keys); // id 的排後面,同一個元素以它為準
+        Assert.Null(Matcher.MapSelectorsFor(design, null));
+    }
+
+    [Fact]
     public void Matches_by_selector_identity_first()
     {
         // snapshot 設計來源:設計節點 Id = 擷取時的 selector → 第 0 關直接配,不靠文字/名字

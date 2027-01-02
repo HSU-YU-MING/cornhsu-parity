@@ -1,7 +1,8 @@
 /* Parity 本機報告 UI(M3)
    - 疊框以截圖原始像素為基準,用百分比定位 → 視窗縮放不跑位
    - 檢視模式:清單 ↔ 疊框互相選取
-   - 配對模式:選未配對圖層 → 點截圖元素(hit-test 實作樹)→ POST /api/map */
+   - 配對模式:選未配對圖層 → 點截圖元素(hit-test 實作樹)→ POST /api/map
+   - agent 提的對應(t.suggestions)也在配對模式裡,接受或退回 → POST /api/suggestions */
 
 const $ = (sel) => document.querySelector(sel);
 
@@ -10,7 +11,7 @@ const state = {
   cur: 0,            // 目前 target index
   mode: 'inspect',   // inspect | map
   selected: null,    // designId
-  mapLayer: null,    // 配對模式:選中的未配對圖層
+  mapLayer: null,    // 配對模式:選中的未配對圖層 { designId, designLayer }(同名圖層很多,要認 id)
   candidate: null,   // 配對模式:hit-test 出的候選 { selector }
   detail: null,      // /api/detail/{cur}(lazy,配對用)
   natural: { w: 1, h: 1 },
@@ -78,16 +79,17 @@ function renderSidebar() {
         1. Pick an unmatched design layer below<br>
         2. Click the matching element on the screenshot<br>
         3. Confirm — it is written to parity.map.json and re-scanned automatically
-      </div>
-      <div class="section-title">Unmatched (${t.unmatched.length})</div>`);
+      </div>`);
+    renderSuggestions(side, t);
+    side.insertAdjacentHTML('beforeend', `<div class="section-title">Unmatched (${t.unmatched.length})</div>`);
     if (t.unmatched.length === 0)
       side.insertAdjacentHTML('beforeend', '<div class="empty">🎉 nothing unmatched</div>');
     for (const u of t.unmatched) {
       const el = document.createElement('div');
-      el.className = 'unmatched-item' + (state.mapLayer === u.designLayer ? ' selected' : '');
+      el.className = 'unmatched-item' + (isMapLayer(u.designId) ? ' selected' : '');
       el.innerHTML = `<span class="sev critical"></span><span class="name"></span><span class="reason">${u.reason}</span>`;
       el.querySelector('.name').textContent = u.designLayer;
-      el.onclick = () => { state.mapLayer = u.designLayer; state.candidate = null; render(); };
+      el.onclick = () => { state.mapLayer = u; state.candidate = null; render(); };
       side.appendChild(el);
     }
     return;
@@ -129,6 +131,60 @@ function renderSidebar() {
     side.insertAdjacentHTML('beforeend', `<div class="section-title">Matching (${clean.length})</div>`);
     for (const n of clean) side.appendChild(nodeItem(n, false));
   }
+}
+
+function isMapLayer(designId) { return state.mapLayer?.designId === designId; }
+
+// agent 提的對應:點一列看它指到哪裡,逐筆或整批接受。圖層名與理由來自設計檔和 agent,一律用 textContent
+function renderSuggestions(side, t) {
+  const list = [...(t.suggestions ?? [])];
+  if (list.length === 0) return;
+  const rank = { high: 0, medium: 1, low: 2 };
+  list.sort((a, b) => (rank[a.confidence] ?? 3) - (rank[b.confidence] ?? 3));
+
+  side.insertAdjacentHTML('beforeend', `<div class="section-title">Suggested by your agent (${list.length})</div>`);
+  const high = list.filter(s => s.confidence === 'high');
+  if (high.length > 1) {
+    const all = document.createElement('button');
+    all.className = 'accept-all';
+    all.textContent = `Accept all ${high.length} high-confidence`;
+    all.onclick = () => resolveSuggestions(high.map(s => s.designId), []);
+    side.appendChild(all);
+  }
+  for (const s of list) {
+    const el = document.createElement('div');
+    el.className = 'suggestion' + (isMapLayer(s.designId) && state.candidate?.selector === s.selector ? ' selected' : '');
+    el.innerHTML = `<div class="row"><span class="name"></span><span class="confidence"></span>
+      <button class="accept" title="Accept this mapping">✓</button><button class="reject" title="Reject this mapping">✕</button></div>
+      <code></code><div class="why"></div>`;
+    el.querySelector('.name').textContent = s.layer;
+    el.querySelector('.confidence').textContent = s.confidence;
+    el.querySelector('code').textContent = s.selector;
+    el.querySelector('.why').textContent = s.why ?? '';
+    el.onclick = () => {
+      state.mapLayer = { designId: s.designId, designLayer: s.layer };
+      state.candidate = { selector: s.selector, box: s.box };
+      render();
+      requestAnimationFrame(() => $('#rects .rect.candidate')?.scrollIntoView({ block: 'center', inline: 'center', behavior: 'smooth' }));
+    };
+    el.querySelector('.accept').onclick = (e) => { e.stopPropagation(); resolveSuggestions([s.designId], []); };
+    el.querySelector('.reject').onclick = (e) => { e.stopPropagation(); resolveSuggestions([], [s.designId]); };
+    side.appendChild(el);
+  }
+}
+
+async function resolveSuggestions(accept, reject) {
+  for (const b of document.querySelectorAll('.suggestion button, .accept-all')) b.disabled = true;
+  const res = await fetch('/api/suggestions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ route: target().route, accept, reject }),
+  });
+  state.mapLayer = null;
+  state.candidate = null;
+  if (!res.ok) toast('failed: ' + (await res.text()));
+  else if (accept.length > 0) toast(`accepted ${(await res.json()).accepted} mapping(s)`);
+  await load(); // 只退回時不重掃、沒有 SSE,自己重抓
 }
 
 function nodeItem(n, open) {
@@ -257,17 +313,17 @@ function drawRects() {
   // 未配對:設計端虛線紅框(檢視與配對模式都畫)
   for (const u of t.unmatched) {
     const el = document.createElement('div');
-    const isSel = state.mode === 'map' ? state.mapLayer === u.designLayer : state.selected === u.designId;
+    const isSel = state.mode === 'map' ? isMapLayer(u.designId) : state.selected === u.designId;
     el.className = 'rect unmatched' + (isSel ? ' selected' : '');
     place(el, u.designBox, t.origin);
     el.innerHTML = `<span class="tag"></span>`;
     el.querySelector('.tag').textContent = `${u.designLayer} (unmatched)`;
-    if (state.mode === 'map' && state.mapLayer === u.designLayer) {
+    if (state.mode === 'map' && isMapLayer(u.designId)) {
       el.style.pointerEvents = 'none'; // 已選中:點擊穿透到截圖 hit-test(框正好蓋在目標元素上)
     } else {
       el.onclick = (e) => {
         e.stopPropagation();
-        if (state.mode === 'map') { state.mapLayer = u.designLayer; state.candidate = null; render(); }
+        if (state.mode === 'map') { state.mapLayer = u; state.candidate = null; render(); }
         else select(u.designId);
       };
     }
@@ -277,7 +333,7 @@ function drawRects() {
   // 配對模式:候選元素高亮(不攔截點擊,可re-hit-test)
   if (state.mode === 'map' && state.candidate) {
     const el = document.createElement('div');
-    el.className = 'rect rendered selected';
+    el.className = 'rect rendered selected candidate';
     el.style.pointerEvents = 'none';
     place(el, state.candidate.box, t.origin);
     rects.appendChild(el);
@@ -325,13 +381,13 @@ function renderMapBar() {
   if (!state.candidate) {
     bar.innerHTML = '';
     const strong = document.createElement('b');
-    strong.textContent = state.mapLayer;
+    strong.textContent = state.mapLayer.designLayer;
     bar.append(strong, ' — click the matching element on the screenshot…');
     return;
   }
   bar.innerHTML = '';
   const strong = document.createElement('b');
-  strong.textContent = state.mapLayer;
+  strong.textContent = state.mapLayer.designLayer;
   const code = document.createElement('code');
   code.textContent = state.candidate.selector;
   const spacer = document.createElement('span'); spacer.className = 'spacer';
@@ -379,10 +435,10 @@ async function confirmMapping() {
   const res = await fetch('/api/map', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ layer: state.mapLayer, selector: state.candidate.selector }),
+    body: JSON.stringify({ layer: state.mapLayer.designLayer, designId: state.mapLayer.designId, selector: state.candidate.selector }),
   });
   if (res.ok) {
-    toast(`mapped ${state.mapLayer} → ${state.candidate.selector}`);
+    toast(`mapped ${state.mapLayer.designLayer} → ${state.candidate.selector}`);
     state.mapLayer = null;
     state.candidate = null;
     // SSE 會推 reload;這裡不主動重抓,避免 double render
