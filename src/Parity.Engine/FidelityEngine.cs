@@ -58,10 +58,12 @@ public sealed class FidelityEngine(IDesignSource design, IImplementationSource i
         var structuralOf = _opts.ComparePosition && !reflowed
             ? diffEngine.StructuralDiffs(designTree, renderedTree, match.Pairs)
             : [];
+        var renderedBy = new Dictionary<string, RenderedNode>();
+        foreach (var p in match.Pairs) renderedBy.TryAdd(p.Design.Id, p.Rendered);
         var nodes = match.Pairs
             .Select(p =>
             {
-                var node = diffEngine.Diff(p, positionOf.GetValueOrDefault(p.Design.Id));
+                var node = diffEngine.Diff(p, positionOf.GetValueOrDefault(p.Design.Id), renderedBy);
                 if (!structuralOf.TryGetValue(p.Design.Id, out var extra)) return node;
                 var diffs = node.Diffs.Concat(extra).ToList();
                 return node with { Diffs = diffs, Severity = diffs.Max(d => d.Severity) };

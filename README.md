@@ -70,7 +70,7 @@ PR comment, updating the same comment rather than adding new ones.
 | Compared properties | Size, padding, spacing, typography, color (CIEDE2000 ΔE), relative position — **absolute coordinates are deliberately excluded** (they are guaranteed false positives in a flexible layout) — plus soft hints that never gate: text, fonts, borders, outlines, shadows, gradients, image content and color, and text that slips out of its container |
 | Design sources | 5: the Figma API, a Figma `.fig` file (no API), a rendering snapshot, an image + annotations (pixel sampling — any tool that exports a PNG works), or JSON |
 | Implementation sources | The web (including **shadow DOM, same-origin iframes, and multiple responsive breakpoints**) plus **Electron** (attached to the live window over CDP) |
-| Tests | **1852**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
+| Tests | **1857**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
 | Proven in CI | The GitHub Action is validated by **real PRs in an external repo**: blocking the PR, commenting automatically (updating in place), and baseline regression gating |
 | Proven in production | **All 26 pages of cornhsu.com are gated by Parity itself** — dogfooding has already found and fixed three flaky root causes (most recently a scroll-triggered entrance animation; see 0.11.1) |
 
@@ -425,6 +425,10 @@ Only the things that should hold no matter how the layout flows:
     axes are compared.
 - **Padding / spacing**: all four padding edges, and auto-layout `itemSpacing` against the real
   gap between child elements.
+  - Pages often keep that space inside the children (`<li>` with padding) or add a decorative
+    element in between. When the children's own gap differs from the design, Parity measures between
+    the elements the design's children matched instead. If those are unmatched and the children differ
+    in number or length, the spacing is not compared; nor is it under "space between".
   - A design's padding is often built with a child's `margin` instead (`padding: 0` on the
     container, `margin: 12px 20px` on what is inside). The page looks the same, so from 2.4 that
     edge counts as padding + margin of the child nearest it — but only when the sum matches the

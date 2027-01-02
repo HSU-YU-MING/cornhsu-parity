@@ -40,7 +40,8 @@ public sealed class DiffEngine(Tolerances tolerances, TextComparison compareText
         "input", "textarea", "select", "img", "svg", "canvas", "video", "audio", "iframe", "object", "embed", "picture",
     };
 
-    public NodeResult Diff(NodePair pair, PositionContext? position = null)
+    /// <param name="renderedBy">設計節點 id → 配到的元素。有給才能拿設計子節點各自配到的元素量間距(<see cref="ActualSpacing"/>)。</param>
+    public NodeResult Diff(NodePair pair, PositionContext? position = null, IReadOnlyDictionary<string, RenderedNode>? renderedBy = null)
     {
         var diffs = new List<PropDiff>();
         var d = pair.Design;
@@ -79,13 +80,9 @@ public sealed class DiffEngine(Tolerances tolerances, TextComparison compareText
             CompareNum(diffs, "paddingLeft", pad.Left, eff.Left, _tol.SpacingPx);
         }
 
-        // --- itemSpacing:設計 auto-layout gap ↔ 實際相鄰子元素間距 ---
-        if (d.ItemSpacing is { } spacing && d.Children.Count >= 2 && r.Children.Count >= 2)
-        {
-            var actualGap = MeanChildGap(r, d.LayoutMode);
-            if (actualGap is { } gap)
-                CompareNum(diffs, "itemSpacing", spacing, gap, _tol.SpacingPx);
-        }
+        // --- itemSpacing:設計 auto-layout gap ↔ 實際間距(ActualSpacing)---
+        if (d.ItemSpacing is { } spacing && ActualSpacing(d, r, spacing, renderedBy) is { } gap)
+            CompareNum(diffs, "itemSpacing", spacing, gap, _tol.SpacingPx);
 
         // --- 圓角 ---
         if (d.CornerRadius is { } radius && r.CornerRadius is { } actualRadius)
@@ -808,10 +805,51 @@ public sealed class DiffEngine(Tolerances tolerances, TextComparison compareText
             Math.Round(deltaE, 2), _tol.ColorDeltaE, SeverityFromRatio(deltaE / _tol.ColorDeltaE)));
     }
 
+    /// <summary>
+    /// 畫面上實際的間距。直接子元素之間的距離對得上就用它;對不上時,改量「設計稿相鄰的兩個子節點各自配到的元素」之間的距離——
+    /// 網頁常把留白放在子元素裡面(<c>&lt;li&gt;</c> 有內距、設計稿是文字直接排),或多一個裝飾用的子元素,畫面一樣就不該報。
+    /// 子節點沒配到時,兩邊的子元素一樣多、一樣長才用直接子元素的距離;不然結構不同,量到的不是同一件事,不比(null)。
+    /// </summary>
+    private double? ActualSpacing(DesignNode d, RenderedNode r, double expected, IReadOnlyDictionary<string, RenderedNode>? renderedBy)
+    {
+        // 「平均分配」時間距由剩下的空間決定,設計稿的 itemSpacing 沒有作用
+        if (string.Equals(d.PrimaryAxisAlignItems, "SPACE_BETWEEN", StringComparison.OrdinalIgnoreCase)) return null;
+        var kids = d.Children.Where(c => !string.Equals(c.LayoutPositioning, "ABSOLUTE", StringComparison.OrdinalIgnoreCase)).ToList();
+        if (kids.Count < 2) return null;
+        var children = MeanChildGap(r, d.LayoutMode);
+        if (children is { } direct && Math.Abs(direct - expected) <= _tol.SpacingPx) return direct;
+
+        var horizontal = d.LayoutMode is { } mode
+            ? mode.Equals("HORIZONTAL", StringComparison.OrdinalIgnoreCase)
+            : Variance(kids.Select(k => k.Box.X)) > Variance(kids.Select(k => k.Box.Y));
+        double Gap(Box a, Box b) => horizontal ? b.X - (a.X + a.W) : b.Y - (a.Y + a.H);
+        var ordered = kids.OrderBy(k => horizontal ? k.Box.X : k.Box.Y).ToList();
+        var gaps = new List<double>();
+        for (var i = 1; i < ordered.Count; i++)
+        {
+            // 設計稿這兩個之間本來就不是這個間距(換行、手動挪過):不能拿來比
+            if (Math.Abs(Gap(ordered[i - 1].Box, ordered[i].Box) - expected) > _tol.SpacingPx) continue;
+            if (renderedBy?.GetValueOrDefault(ordered[i - 1].Id) is { OutOfFlow: false } a && renderedBy.GetValueOrDefault(ordered[i].Id) is { OutOfFlow: false } b)
+                gaps.Add(Gap(a.Box, b.Box));
+        }
+        if (gaps.Count > 0) return gaps.Average();
+        // 沒有配對可用:直接子元素跟設計的子節點一樣多、沿主軸也一樣長,才當作同一批東西。
+        // 長度不一樣多半是留白在子元素裡面,量到的距離不是設計稿的間距
+        double Length(Box b) => horizontal ? b.W : b.H;
+        var same = MeasurableChildren(r).OrderBy(c => horizontal ? c.Box.X : c.Box.Y).ToList();
+        return same.Count == ordered.Count && same.Zip(ordered).All(p => Math.Abs(Length(p.First.Box) - Length(p.Second.Box)) <= _tol.SizePx)
+            ? children
+            : null;
+    }
+
+    /// <summary>量得到、而且在版面流裡的直接子元素。絕對定位的裝飾(角標、底線)不佔位置,不算間距。</summary>
+    private static List<RenderedNode> MeasurableChildren(RenderedNode parent)
+        => parent.Children.Where(c => !c.OutOfFlow && c.Box is { W: > 0, H: > 0 }).ToList();
+
     /// <summary>相鄰子元素的平均 gap。主軸依設計 layoutMode;沒給就取子元素排列方向猜。</summary>
     internal static double? MeanChildGap(RenderedNode parent, string? layoutMode)
     {
-        var kids = parent.Children.Where(c => c.Box is { W: > 0, H: > 0 }).ToList();
+        var kids = MeasurableChildren(parent);
         if (kids.Count < 2) return null;
 
         bool horizontal = layoutMode is not null

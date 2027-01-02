@@ -5,9 +5,10 @@
 ## 未發佈
 
 **升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,圖片與圖示也開始配對,
-以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。設定檔沒動,六個凍結面只有加法。
+以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。`itemSpacing` 的量法也改了,以前的假落差會消失、
+少數以前沒報的間距會開始報。設定檔沒動,六個凍結面只有加法。
 *Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, and pictures and icons are matched
-too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new.*
+too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new. `itemSpacing` is measured differently too.*
 
 - **新增:同一段文字頁面上有好幾個時,看它在哪一區**(配對規則演進,minor;`matchedBy` 仍是 `auto-text`,沒有新值)。
   三張卡片各有一個「了解更多」,以前只能靠圖層名分辨,分不出來就列 `ambiguous-or-missing-text`。現在卡片配好了,就留下在那張卡片裡面的那一個,
@@ -62,6 +63,18 @@ too, so some nodes that used to be unmatched are compared for the first time; re
     評估語料條件 A 完全不變;條件 B 配對正確 5,389 → 5,409、配錯 54 → 46、假硬落差 133 → 122、基準頁紅燈 14 → 13。植入錯誤(3,176 例)直接回報多 3 例、少 0 例。
   *The same first-come-first-served problem is fixed for layer names: when several layers share a name and the page has fewer matching elements,
   Parity needs evidence (the same matched region, or matched content inside) before pairing, otherwise the layers are listed as `ambiguous-name`.*
+
+- **修正:外框配對正確、畫面也一樣,間距卻報錯**(`itemSpacing` 的量測語意改變,minor)。以前拿設計稿的間距去比頁面元素**直接子元素**之間的距離。
+  網頁常把留白放在子元素裡面(`<li>` 有內距、設計稿是文字直接排),或中間多一個裝飾用的元素,就會報一條多半是 critical 的假落差。
+  現在直接子元素的間距對不上時,改量設計稿相鄰的兩個子節點**各自配到的元素**之間的距離;沒有配對可用,而且子元素的數量或長度跟設計稿不一樣,就不比。
+  絕對定位的裝飾不算在間距裡,設計稿設成平均分配(`SPACE_BETWEEN`)時不比(那時 `itemSpacing` 在 Figma 裡沒有作用)。
+  - **實測**(論文評估語料,22 個非作者網頁,條件 B):基準頁的假硬落差 122 → 59 條,其中間距 65 → 2 條;CI 會誤亮紅燈的頁面 13 → 2 個。條件 A 不變。
+    Ant Design 的設計稿 57 頁,間距的硬落差 14 → 1 條。
+  - **沒有換來漏抓**:植入錯誤 3,176 例,直接回報都是 1,520 例,一例都沒有少;「會擋」多 9 例、少 7 例,少的都還列在報告裡,
+    以前會擋是元件不見、換字型、改內距時連帶出現的間距落差。語料沒有「把間距改壞」這種案例,所以另外把 301 個配對正確的容器逐一拉大間距 8px:
+    原本沒事、改壞才報的,237 → 286 個;剩下 15 個不再比。
+  *Fixed false `itemSpacing` gaps: when the children's own gap does not match the design, Parity now measures between the elements the design's children
+  matched, and skips the comparison when there is nothing comparable. On the evaluation corpus, pages that would wrongly fail CI dropped from 13 to 2.*
 
 - **新增(實驗性):讓 AI agent 提對應、由人確認**。規則配不到的圖層(好幾個同名的 `Frame 12`、整排一樣的圖示),agent 看得懂內容就認得出來。
   `parity mcp` 多兩個工具:`parity_match_context` 給設計與頁面兩棵樹(文字、大小、已經配好的),`parity_suggest_matches` 收 agent 提的對應。
