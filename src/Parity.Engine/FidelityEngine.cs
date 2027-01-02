@@ -86,7 +86,7 @@ public sealed class FidelityEngine(IDesignSource design, IImplementationSource i
             var designBottom = designTree.DescendantsAndSelf().Skip(1).Select(n => n.Box.Y + n.Box.H).DefaultIfEmpty(0).Max();
             var height = Math.Max(implRef.ViewportHeight ?? double.PositiveInfinity, designBottom - top);
             var viewport = new Model.Box(-renderedOrigin.X, top, implRef.ViewportWidth!.Value, height);
-            extras = ExtrasFinder.Find(renderedTree, match.Pairs, viewport);
+            extras = ExtrasFinder.Find(renderedTree, match.Pairs, viewport, _opts.MaxExtras);
         }
 
         var report = new FidelityReport(

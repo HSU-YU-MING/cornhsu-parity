@@ -18,7 +18,7 @@ namespace Parity.Engine.Comparison;
 /// 巢狀時只報最外層一個:一個元素入選後不再往下找,同一塊不會報成一長串。
 /// 不判斷的:擷取端沒有回傳邊框、陰影、opacity、被祖先 overflow 裁掉或被別的元素蓋住——
 /// 只有邊框的元素不會被列出,opacity: 0 的元素可能被列出(README 寫明)。
-/// 結果只是清單:不進 gate、分數、summary、baseline。匿名統計只送總數,不送清單內容。
+/// 結果只是清單,不進分數與 summary;只有 <c>gate.strict</c> 會拿它擋、存進 baseline。匿名統計只送總數,不送清單內容。
 /// </summary>
 public static class ExtrasFinder
 {
@@ -33,10 +33,13 @@ public static class ExtrasFinder
     /// <summary>報告最多帶幾筆(依面積由大到小);<see cref="ExtraElements.Total"/> 是截斷前的總數。</summary>
     public const int MaxItems = 20;
 
+    /// <summary>gate.strict 的上限:整份清單要拿去跟基準比,只帶最大的 20 筆會看不到新出現的小元件。</summary>
+    public const int MaxItemsWhenGated = 1000;
+
     /// <param name="root">正規化後的實作樹(body;根視為隱含配對,本身永遠不列)。</param>
     /// <param name="pairs">Matcher 的配對結果。</param>
     /// <param name="viewport">這次渲染的視窗,與 <paramref name="root"/> 同一套座標(相對 body 原點)。</param>
-    public static ExtraElements Find(RenderedNode root, IReadOnlyList<NodePair> pairs, Box viewport)
+    public static ExtraElements Find(RenderedNode root, IReadOnlyList<NodePair> pairs, Box viewport, int maxItems = MaxItems)
     {
         var designOf = new Dictionary<RenderedNode, DesignNode>(ReferenceEqualityComparer.Instance);
         foreach (var p in pairs) designOf.TryAdd(p.Rendered, p.Design);
@@ -76,7 +79,7 @@ public static class ExtrasFinder
 
         var items = found
             .OrderByDescending(f => f.Area) // 穩定排序:同面積照文件順序
-            .Take(MaxItems)
+            .Take(maxItems)
             .Select(f => new ExtraElement(f.Node.Selector, f.Node.Tag, f.Node.Box))
             .ToList();
         return new ExtraElements(found.Count, items);

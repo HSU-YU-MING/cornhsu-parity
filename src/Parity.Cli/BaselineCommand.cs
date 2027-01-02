@@ -27,8 +27,8 @@ internal static class BaselineCommand
         if (opts.ContainsKey("--help")) return Usage.Print(Usage.Baseline);
         var configPath = ResolveConfig(opts);
 
-        // 基準只存落差;多餘元件清單不進 baseline,不必算
-        await using var session = new ScanSession(configPath, headless: !opts.ContainsKey("--headed"), extrasAllowed: false, imagesAllowed: false);
+        // 軟落差不進基準,不必比圖片;多餘元件只有 gate.strict 才存(StrictGate.Records)
+        await using var session = new ScanSession(configPath, headless: !opts.ContainsKey("--headed"), imagesAllowed: false);
         var scans = await session.RunAsync(opts.GetValueOrDefault("--target"));
 
         // 配對不可信(0 配對等)時拒存:存下去的會是「0 條落差」的空基準,
@@ -43,7 +43,7 @@ internal static class BaselineCommand
         }
 
         var reports = scans.Select(s => s.Result.Report).ToList();
-        var diffs = DiffRecord.FromReports(reports);
+        var diffs = StrictGate.Records(session.Config, reports);
         var score = FidelityScore.Compute(reports);
 
         var (commit, branch) = GitInfo.TryRead(session.Config.BaseDirectory);

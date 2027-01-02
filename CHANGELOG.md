@@ -6,9 +6,9 @@
 
 **升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,圖片與圖示也開始配對,
 以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。`itemSpacing` 的量法也改了,以前的假落差會消失、
-少數以前沒報的間距會開始報。設定檔沒動,六個凍結面只有加法。
+少數以前沒報的間距會開始報。設計稿是直角、頁面做成圓角,現在也會報。設定檔沒動,六個凍結面只有加法。
 *Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, and pictures and icons are matched
-too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new. `itemSpacing` is measured differently too.*
+too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new. `itemSpacing` is measured differently too, and square corners that the page rounds are now reported.*
 
 - **新增:同一段文字頁面上有好幾個時,看它在哪一區**(配對規則演進,minor;`matchedBy` 仍是 `auto-text`,沒有新值)。
   三張卡片各有一個「了解更多」,以前只能靠圖層名分辨,分不出來就列 `ambiguous-or-missing-text`。現在卡片配好了,就留下在那張卡片裡面的那一個,
@@ -63,6 +63,21 @@ too, so some nodes that used to be unmatched are compared for the first time; re
     評估語料條件 A 完全不變;條件 B 配對正確 5,389 → 5,409、配錯 54 → 46、假硬落差 133 → 122、基準頁紅燈 14 → 13。植入錯誤(3,176 例)直接回報多 3 例、少 0 例。
   *The same first-come-first-served problem is fixed for layer names: when several layers share a name and the page has fewer matching elements,
   Parity needs evidence (the same matched region, or matched content inside) before pairing, otherwise the layers are listed as `ambiguous-name`.*
+
+- **新增:嚴格模式 `gate.strict`**(設定檔的加法,預設 `false`;minor)。打開後三種錯誤都擋:文字寫錯、設計稿的文字整頁找不到、頁面多出設計稿沒有的元素。
+  前兩種以前要分開設 `compare.text` 與 `gate.failOnUnmatched`,第三種以前只能列出、不能擋。
+  - **`--baseline` 時只擋新出現的**:文字不見與多出來的元素存進基準(借用原本的落差表,schema 沒動),基準裡有的不擋。插進一個元素讓後面的
+    `nth-of-type` 全部往後移時,靠標籤與大小認出原本那些。已經有基準的專案開 strict 要重存一次,看起來像這種情況時 `check` 會提醒。
+  - 開著時 `report.json` 的 `extras.items` 每頁上限從 20 筆放寬到 1,000 筆,拿來跟基準比;Markdown 報告與主控台照舊只列 20 筆。
+  - `parity init` 的範本多一行 `"strict": false` 與說明。既有的設定檔不受影響。
+  - **實測**(論文評估語料 22 頁,植入錯誤 1,588 例,先存基準再比):會擋的從 617 → 859 例(圖層名照網頁 class 命名),433 → 678 例(模擬 Figma 命名)。
+    多出元素 0 → 110/110,改文字 0 → 92 與 77/108。同一頁沒改時不會擋。加一層不影響排版的 wrapper,22 頁裡有 1 頁會誤擋(外層元素消失,裡面的被當成新的)。
+  *New `gate.strict` (off by default): fails on wrong text, missing text and elements the design does not have. With `--baseline`, only new ones fail.*
+
+- **修正:設計稿是直角、頁面做成圓角,以前不會報**(量測語意改變,minor;Figma 與 `.fig` 來源)。Figma 在直角時會省略 `cornerRadius`,以前當成「不知道」就不比。
+  現在直角看得見才當成 0:自己有填色或邊框、沒有貼著圓角祖先的角、跟後面不同色、同一層沒有遮罩。植入的 91 個圓角錯誤,會擋的從 30 → 54 與 20 → 32 個
+  (語料的設計檔照同一套規則補上 0),基準頁沒有多出落差;Ant Design 的設計稿 57 頁只多 1 條,是真的不一樣。
+  *Square corners in Figma are now treated as radius 0 when they are visible, so a page that rounds them is reported.*
 
 - **修正:外框配對正確、畫面也一樣,間距卻報錯**(`itemSpacing` 的量測語意改變,minor)。以前拿設計稿的間距去比頁面元素**直接子元素**之間的距離。
   網頁常把留白放在子元素裡面(`<li>` 有內距、設計稿是文字直接排),或中間多一個裝飾用的元素,就會報一條多半是 critical 的假落差。

@@ -65,7 +65,7 @@
 | 比對維度 | 尺寸、內距、間距、字體、顏色(CIEDE2000 ΔE)、相對位置——**刻意不比絕對座標**(彈性版面下必然誤報)——另有只提醒、不擋的軟落差:文字、字型、邊框、外框、陰影、漸層、圖片內容與顏色、文字跑出容器 |
 | 設計來源 | 5 種:Figma API、Figma `.fig` 檔(不走 API)、畫面快照、圖片 + 標註(像素取樣,任何工具匯出 PNG 即可)、JSON |
 | 實作端 | 網頁(含 **Shadow DOM / 同源 iframe / RWD 多斷點**)+ **Electron**(以 CDP attach 活視窗) |
-| 測試 | **1857 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
+| 測試 | **1876 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
 | CI 實證 | GitHub Action 以**外部 repo 跑真實 PR** 驗證:擋 PR、自動留言(原地更新不洗版)、baseline 回歸把關 |
 | 真實驗證 | **cornhsu.com 全站 26 頁由 Parity 自己守門**——dogfooding 已揪出並修掉三個 flaky 根因(最新一個:捲動觸發的進場動畫,見 0.11.1) |
 
@@ -106,7 +106,7 @@ dotnet tool install -g Cornhsu.Parity
   透過 `parity mcp` 跑的 check 也不送。
 - **送什麼 —— 只有計數與區間**:工具版本、作業系統、是不是在 CI、還原度分數、gate 有沒有失敗、頁數、設計來源的種類、
   設計節點與配對節點的總數、各嚴重度的落差數、每個量測屬性有幾筆落差、差多少(分區間)、沒配對到的設計節點依原因的計數,
-  以及開了 `compare.extras` 時找到幾個多餘元素。沒有 ID,除非使用者自己在設定檔加一個。
+  以及開了 `compare.extras` 或 `gate.strict` 時找到幾個多餘元素。沒有 ID,除非使用者自己在設定檔加一個。
 - **一律不送**:網址、route、頁面或圖層名稱、selector、檔名或路徑、截圖、色碼、設計稿內容、頁面文字、圖片內容、token、
   repo 名稱、使用者名稱、機器名稱。請求不帶 User-Agent 或 cookie,收集站不存 IP。
 - **送到哪裡、做什麼用**:`stats.cornhsu.com`,學術研究「真實實作離設計稿有多遠」;
@@ -179,6 +179,7 @@ dotnet run --project src/Parity.Cli -- check --config samples/demo/parity.config
     "failOn": ["critical", "serious"],       // minor / medium / serious / critical 任選,一個字串放一個等級
     "failOnUnmatched": [],                   // 選配:要擋的未配對原因(exit 1),例如 ["text-not-found"],
                                              //   ["*"] = 全部;[] = 只列出不擋(預設),見下方說明
+    "strict": false,                         // 選配:true = 文字寫錯、文字不見、多出來的元素也擋,見下方「嚴格模式」
     "minMatchRate": 0                        // 選配:配對率低於此值(0–1)→ exit 3,見下方說明;0 = 不設門檻
   },
   "stats": { "share": true }                 // 選配:false = 不送匿名使用統計;見下方「匿名使用統計」(也有 projectId)
@@ -209,6 +210,23 @@ dotnet run --project src/Parity.Cli -- check --config samples/demo/parity.config
 畫在 `<canvas>` 上或做成圖片又沒有 `alt` 的字——算「找不到」,所以 `text-not-found` 的意思是「在 Parity 看得到的範圍內找不到」。
 文字在、但對不到單一元素(有多個相同文字,或拆在多個元素裡)時維持 `ambiguous-or-missing-text`。
 整頁文字只用在這個判斷:不會寫進 `report.json`、快照、統計或 bug 回報。
+
+### 嚴格模式:`gate.strict`
+
+預設情況下,有三種錯誤找得到卻不擋 CI,或根本沒去找。`"gate": { "strict": true }` 讓三種都擋(exit 1):
+
+| 錯誤 | 沒開 strict 時 |
+|---|---|
+| **文字寫錯**:配上的元素寫的是別的字 | 會列出、不擋(只開這一項:`compare.text: "gate"`) |
+| **文字不見**:設計稿的文字整頁都找不到 | 會列出、不擋(只開這一項:`failOnUnmatched: ["text-not-found"]`) |
+| **多出來的元素**:頁面上有、設計稿沒有 | 沒開 [`compare.extras`](#設計稿沒有的元素compareextras) 就不列,開了也不擋 |
+
+- **搭配基準使用。** 真實頁面通常本來就有一些設計稿沒畫的元素,strict 會每一個都擋。先開著 strict 跑 `parity baseline save`,
+  之後用 `parity check --baseline`:基準裡已經有的「文字不見」與「多出來的元素」算收下了,只擋新出現的。
+  頁面上方插進一個元素,後面的 selector 會全部往後移;這些靠標籤與大小認得出來。
+- 已經有基準的專案開 strict,要重存一次基準,不然原本就有的都會算新的。看起來像這種情況時 `check` 會提醒。
+- 每次打開文字都不同的頁面(人名、日期、數量),把那些元素放進 `ignore`,或寫 `"compare": { "text": "none" }`,它優先於 strict。
+- 其他都不變:還原度分數、`failOn`、0 配對的處理照舊。
 
 ### 收下單一條落差:`accept`
 
@@ -361,6 +379,7 @@ Parity 把檔案讀成跟 API 回傳一樣的形狀——節點 id、auto-layout
 
 - **自身尺寸**(寬高;TEXT 節點例外——文字框量測天生不同,比了狂誤報)
   - auto-layout 的 **HUG(隨內容)/ FILL(隨父層)** 那一軸也跳過——Figma 量的寬 ≠ 瀏覽器渲染寬是必然的,只比 **FIXED** 的軸
+- **圓角**:設計稿是直角、頁面做成圓角也會報,前提是設計稿的直角看得見(沒有被圓角的外層裁掉,也不是跟後面同一個顏色)
 - **內距 / 間距**:padding 四邊、auto-layout `itemSpacing` ↔ 實際子元素 gap
   - 網頁常把留白放在子元素裡面(`<li>` 有內距),或中間多一個裝飾用的元素。直接子元素的間距跟設計稿對不上時,改量設計子節點
     各自配到的元素之間的距離;子節點沒配到、子元素的數量或長度又不一樣,就不比。設計稿設成平均分配(space between)時也不比。
@@ -448,7 +467,7 @@ route 只是報告上的標籤,取好認的名字就行。frame 尺寸 ≠ 想�
 
 配對以設計端為錨,所以預設情況下,設計稿根本沒有的元素——例如頁面頂端多一條 800×200 的橫幅——不會產生任何落差,
 check 一聲不吭地通過。`"compare": { "extras": "list" }` 會在報告裡另外列出這類元素。**它只列出**:gate、exit code、
-還原度分數、`summary` 計數與 `--baseline`,都跟沒開時一模一樣。匿名統計會多送一個數字,也就是找到幾個這類元素,
+還原度分數、`summary` 計數與 `--baseline`,都跟沒開時一模一樣。要擋它們,用[嚴格模式](#嚴格模式gatestrict)。匿名統計會多送一個數字,也就是找到幾個這類元素,
 不會送是哪些元素。預設是 `"none"`;`none` / `list` 以外的值
 是設定錯誤(exit 2)——它是字串不是布林,`"false"` 這種手誤會直接報錯。
 
@@ -657,7 +676,7 @@ action 輸入:`config` / `target` / `working-directory` / `version` / `figma-tok
 - `severity` — **封閉集**(拼寫與成員都凍結):`none` / `minor` / `medium` / `serious` / `critical`;`status`:`mismatch` / `missing`。
 - `unmatched[].reason` — **開放集合**:解析端必須容忍未知值;已知值拼寫不變。目前:`no-anchor`、`ambiguous-or-missing-text`、`text-not-found`、`randomized-id`、`size-implausible`、`ambiguous-name`。
 - `nodes[].matchedBy` — **開放集合**,同規則。目前:`selector`、`explicit`、`auto-text`、`auto-name`、`auto-container`、`auto-shared`、`auto-picture`。
-- `extras`(每份報告,`compare.extras`)— 沒開時是 `null`(預設、`check --reverse`、以及這個欄位出現之前寫的所有報告);開了是 `{ "total": n, "items": [{ "selector", "tag", "box" }] }`,`total: 0` 加上空的 `items` 表示「開了、沒有」。`items` 依面積由大到小,每頁最多 20 筆;`total` 是全部的數量。不帶元素文字。永遠不影響 gate 與分數。
+- `extras`(每份報告,`compare.extras` 或 `gate.strict`)— 沒開時是 `null`(預設、`check --reverse`、以及這個欄位出現之前寫的所有報告);開了是 `{ "total": n, "items": [{ "selector", "tag", "box" }] }`,`total: 0` 加上空的 `items` 表示「開了、沒有」。`items` 依面積由大到小,每頁最多 20 筆(`gate.strict` 時 1,000 筆);`total` 是全部的數量。不帶元素文字。永遠不影響分數;只有 `gate.strict` 時會影響 gate。
 - `nodes[].diffs[].accepted`(2.5.0)— 收下這條落差的 `accept` 條目寫的原因;有這個欄位的落差一定是 `"soft": true`。沒被收下的落差**不寫這個 key**,所以沒用 `accept` 的設定檔,報告一個位元組都不變。
 - `fontsNotLoaded`(每份報告,2.5.0)— 頁面要用、卻沒載到的 web font,寫成 `"字型名 粗細 樣式"`(最多 20 個);都載到了是 `null`(這個欄位出現之前寫的報告也是)。擷取前先等 `document.fonts.ready` 最多 3 秒,之後還是 `loading`、或是 `error`(網址錯、被擋、CORS)的就列出;宣告了沒用到的字型不會下載,不列。有值時文字是用替代字型量的,`check` 與 Markdown 報告會明講:這一頁的文字落差可能全是這一個原因。永遠不影響 gate 與分數。
 - `direction`(頂層,2.0.0 起)— **封閉集**:`forward`(一般的 `check`)/ `reverse`(`check --reverse`:期望與實際對調、不把關)。一律寫出;沒有這個欄位的檔讀成 `forward`。讀端只收小寫字串 `"forward"` 與 `"reverse"`——其他值(大小寫不同、數字、`null`)一律是錯誤,不猜。`parity report` 不對 reverse 報告做 gate,`parity push` 不推 reverse 報告。
@@ -727,7 +746,7 @@ parity baseline list     # 看歷史快照(含分數欄 = 還原度走勢,給 PM
 | `data.severity` | 各嚴重度的落差條數:`critical`、`serious`、`medium`、`minor` |
 | `data.props` | 每個至少有一條落差的屬性:幾條落差、其中幾條是 `missing`、`abs(delta)` 落在各區間的條數——長度(`offsetX`/`offsetY`、尺寸、內距、`itemSpacing`、`cornerRadius`、`fontSize`、`lineHeight`、`letterSpacing`)以 px 分 <1、1–2、2–4、4–8、8–16、16–32、≥32;`color`/`background` 以 ΔE 分 <1、1–2、2–5、5–10、10–20、≥20;`fontWeight` 以字重分 <100、100–200、200–300、≥300。`borderWidth`、`shadow`、`mainAxisOffset`、`crossAxisOffset`、`outlineWidth` 與長度同區間;`borderColor`、`shadowColor`、`gradient`、`outlineColor`、`imageColor` 與顏色同區間;`opacity`、`image` 以 0–1 的差分 <0.05、0.05–0.1、0.1–0.25、0.25–0.5、≥0.5;`lineCount` 以行數差分 1、2、3–4、5 以上。`fontFamily`、`text`、`childOrder`、`fontStyle`、`textDecoration`、`textTransform`、`textAlign`、`relation` 沒有區間,只有條數,不送文字、圖層名稱或值 |
 | `data.unmatchedBy` | 沒配對到的設計節點,依原因計數:`no-anchor`、`ambiguous-or-missing-text`、`text-not-found`、`randomized-id`、`size-implausible`、`ambiguous-name`,這一版沒列出的原因算 `other`。只列至少有一個節點的原因,全部都配對到是 `{}`。不送圖層名稱 |
-| `data.extras` | `compare.extras` 找到幾個多餘的頁面元素,所有頁加總(截斷前的總數,不受每頁 20 筆的上限影響)。只有開了才有這個欄位。不送 selector、標籤名或框 |
+| `data.extras` | `compare.extras`(或 `gate.strict`)找到幾個多餘的頁面元素,所有頁加總(截斷前的總數,不受每頁 20 筆的上限影響)。只有開了才有這個欄位。不送 selector、標籤名或框 |
 
 **一律不送:** 網址、route、頁面或圖層名稱、selector、檔名或路徑、截圖、顏色值、設計稿內容、頁面或設計稿上的文字、圖片內容或圖片雜湊、token、repo 名稱或 ID、
 使用者名稱、機器名稱。請求不帶 User-Agent、不帶 cookie。收集站不存 IP,也不存收到的時間(只記日期);

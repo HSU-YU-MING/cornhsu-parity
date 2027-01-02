@@ -28,6 +28,9 @@ public sealed record EngineOptions(Tolerances Tolerances)
     /// </summary>
     public bool ListExtras { get; init; }
 
+    /// <summary>報告最多帶幾筆多餘元件。gate.strict 要拿整份清單跟基準比,所以給得更多。</summary>
+    public int MaxExtras { get; init; } = Comparison.ExtrasFinder.MaxItems;
+
     /// <summary>文字內容比對(compare.text)。預設 <see cref="TextComparison.Soft"/>:會列出、不扣分、不擋。</summary>
     public TextComparison CompareText { get; init; } = TextComparison.Soft;
 }

@@ -166,15 +166,25 @@ public sealed class FigmaDesignSource : IDesignSource, IDisposable
 /// <summary>Figma 節點 JSON → DesignNode。獨立成類別方便針對真實 Figma 回應寫測試。</summary>
 public static class FigmaNodeParser
 {
-    public static DesignNode Parse(JsonNode node)
+    public static DesignNode Parse(JsonNode node) => Parse(node, new Surroundings([], null, false));
+
+    /// <summary>判斷直角看不看得見要用的外圍:有圓角的祖先、後面那一層的底色、同一層有沒有遮罩。</summary>
+    private sealed record Surroundings(IReadOnlyList<Box> RoundedAncestors, Rgba? Backdrop, bool Masked);
+
+    private static DesignNode Parse(JsonNode node, Surroundings around)
     {
         var type = MapType(node["type"]?.GetValue<string>());
         var box = ParseBox(node["absoluteBoundingBox"]);
+        var radius = ParseCornerRadius(node) ?? (HasVisibleSquareCorners(node, box, around) ? 0 : null);
 
-        var children = (node["children"] as JsonArray)?
+        var visibleChildren = (node["children"] as JsonArray)?
             .Where(c => c is not null && c["visible"]?.GetValue<bool>() != false)
-            .Select(c => Parse(c!))
             .ToList() ?? [];
+        var inside = new Surroundings(
+            radius > 0 || HasRoundedCorner(node) ? [.. around.RoundedAncestors, box] : around.RoundedAncestors,
+            ParseSolidFill(node["fills"] as JsonArray, node["opacity"]?.GetValue<double>() ?? 1.0) is { IsTransparent: false } own ? own : around.Backdrop,
+            visibleChildren.Any(c => c!["isMask"]?.GetValue<bool>() == true));
+        var children = visibleChildren.Select(c => Parse(c!, inside)).ToList();
 
         return new DesignNode(
             Id: node["id"]?.GetValue<string>() ?? "",
@@ -185,7 +195,7 @@ public static class FigmaNodeParser
             Text: type == DesignNodeType.Text ? ParseTypography(node["style"]) : null,
             Padding: ParsePadding(node),
             ItemSpacing: GetDouble(node, "itemSpacing"),
-            CornerRadius: ParseCornerRadius(node),
+            CornerRadius: radius,
             Children: children)
         {
             Characters = node["characters"]?.GetValue<string>(),
@@ -408,6 +418,37 @@ public static class FigmaNodeParser
             catch (InvalidOperationException) { return null; }
             catch (FormatException) { return null; }
         }
+    }
+
+    private static bool HasRoundedCorner(JsonNode node)
+        => (node["rectangleCornerRadii"] as JsonArray)?.Any(r => r is JsonValue v && v.TryGetValue<double>(out var d) && d > 0) == true;
+
+    /// <summary>
+    /// Figma 在直角時會省略 cornerRadius,不是「不知道」。只在直角**看得見**時才當成 0,不然頁面做成圓角畫面也一樣,報了就是誤報:
+    /// 要是方框類的節點、自己有填色或邊框;貼著圓角祖先的角(會被裁圓)、跟後面同一個底色、同一層有遮罩的都不算。
+    /// </summary>
+    private static bool HasVisibleSquareCorners(JsonNode node, Box box, Surroundings around)
+    {
+        if (around.Masked || node["type"]?.GetValue<string>() is not ("FRAME" or "RECTANGLE" or "COMPONENT" or "COMPONENT_SET" or "INSTANCE"))
+            return false;
+        bool Visible(JsonNode? paint) => paint is not null && paint["visible"]?.GetValue<bool>() != false && (GetDouble(paint, "opacity") ?? 1) > 0;
+        var fills = (node["fills"] as JsonArray)?.Where(Visible).ToList() ?? [];
+        var stroked = ParseBorderWidth(node) is { } border && (border.Top > 0 || border.Right > 0 || border.Bottom > 0 || border.Left > 0);
+        if (!stroked)
+        {
+            if (fills.Count == 0) return false;
+            if (fills.All(f => f!["type"]?.GetValue<string>() == "SOLID")
+                && (ParseSolidFill(node["fills"] as JsonArray, GetDouble(node, "opacity") ?? 1) is not { IsTransparent: false } fill || fill == around.Backdrop))
+                return false;
+        }
+        return !around.RoundedAncestors.Any(a => TouchesCorner(box, a));
+    }
+
+    private static bool TouchesCorner(Box inner, Box outer)
+    {
+        static bool Near(double a, double b) => Math.Abs(a - b) <= 1;
+        return (Near(inner.X, outer.X) || Near(inner.X + inner.W, outer.X + outer.W))
+            && (Near(inner.Y, outer.Y) || Near(inner.Y + inner.H, outer.Y + outer.H));
     }
 
     private static double? GetDouble(JsonNode? node, string prop)

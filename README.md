@@ -70,7 +70,7 @@ PR comment, updating the same comment rather than adding new ones.
 | Compared properties | Size, padding, spacing, typography, color (CIEDE2000 ΔE), relative position — **absolute coordinates are deliberately excluded** (they are guaranteed false positives in a flexible layout) — plus soft hints that never gate: text, fonts, borders, outlines, shadows, gradients, image content and color, and text that slips out of its container |
 | Design sources | 5: the Figma API, a Figma `.fig` file (no API), a rendering snapshot, an image + annotations (pixel sampling — any tool that exports a PNG works), or JSON |
 | Implementation sources | The web (including **shadow DOM, same-origin iframes, and multiple responsive breakpoints**) plus **Electron** (attached to the live window over CDP) |
-| Tests | **1857**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
+| Tests | **1876**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
 | Proven in CI | The GitHub Action is validated by **real PRs in an external repo**: blocking the PR, commenting automatically (updating in place), and baseline regression gating |
 | Proven in production | **All 26 pages of cornhsu.com are gated by Parity itself** — dogfooding has already found and fixed three flaky root causes (most recently a scroll-triggered entrance animation; see 0.11.1) |
 
@@ -116,7 +116,7 @@ up for someone, to pass on as it is. The full description is in
 - **What is sent — counts and ranges only:** the tool version, the OS, whether it runs in CI, the fidelity
   score, whether the gate failed, the number of pages, the kind of design source, the design and matched
   node totals, gap counts per severity, for each measured property how many gaps and how large, in ranges,
-  how many design nodes could not be matched per reason, and, if `compare.extras` is on, how many extra
+  how many design nodes could not be matched per reason, and, if `compare.extras` or `gate.strict` is on, how many extra
   elements were found. There is no ID unless the user adds one to the config.
 - **Never sent:** URLs, routes, page or layer names, selectors, file names or paths, screenshots, colour
   values, design content, page text, image contents, tokens, or repository, user or machine names. The request carries no User-Agent
@@ -205,6 +205,8 @@ serious-severity gaps — which is exactly the behaviour you want from a CI gate
     "failOn": ["critical", "serious"],       // any of minor / medium / serious / critical, one per string
     "failOnUnmatched": [],                   // optional: unmatched reasons that fail the gate (exit 1), e.g.
                                              //   ["text-not-found"], or ["*"] for any; [] = list only (default), see below
+    "strict": false,                         // optional: true also fails on wrong text, missing text and extra elements,
+                                             //   see "Strict mode" below
     "minMatchRate": 0                        // optional: below this match rate (0–1) → exit 3, see below; 0 = no threshold
   },
   "stats": { "share": true }                 // optional: false turns anonymous usage statistics off;
@@ -251,6 +253,27 @@ not found, so `text-not-found` means "not found anywhere Parity can see". A text
 cannot be pinned to one element (several identical texts, or split across elements) stays
 `ambiguous-or-missing-text`. The page text is used for this decision only: it is never written to
 `report.json`, snapshots, statistics or bug reports.
+
+### Strict mode: `gate.strict`
+
+Out of the box, three kinds of mistake are found but do not fail CI, or are not looked for at all.
+`"gate": { "strict": true }` makes all three fail (exit 1):
+
+| Mistake | Without strict |
+|---|---|
+| **Wrong text** — a matched element says something else | listed, does not fail (`compare.text: "gate"` turns on just this one) |
+| **Missing text** — the design's text is nowhere on the page | listed, does not fail (`failOnUnmatched: ["text-not-found"]` turns on just this one) |
+| **Extra elements** — on the page, not in the design | not listed unless [`compare.extras`](#elements-the-design-does-not-have-compareextras) is on, and never fails |
+
+- **Use it with a baseline.** Real pages usually have some elements the design never drew, and strict
+  fails on every one of them. Run `parity baseline save` with strict on, then `parity check --baseline`:
+  missing text and extra elements already in the baseline are accepted, and only new ones fail. An
+  element inserted at the top shifts the selectors after it; those are recognized by tag and size.
+- Turning strict on for a project that already has a baseline? Save the baseline again, or
+  everything already there counts as new. `check` says so when it looks that way.
+- Pages whose text changes on every visit (names, dates, counts) need `ignore` on those elements, or
+  `"compare": { "text": "none" }`, which wins over strict.
+- Nothing else changes: the fidelity score, `failOn` and zero-match handling stay as they are.
 
 ### Accepting a single gap: `accept`
 
@@ -423,6 +446,8 @@ Only the things that should hold no matter how the layout flows:
   - The auto-layout **HUG (fit content) / FILL (fill parent)** axis is skipped too: Figma's
     measured width necessarily differs from the browser's rendered width there. Only **FIXED**
     axes are compared.
+- **Corner radius**: also when the design has square corners and the page rounds them — as long as the
+  square corners are visible in the design (not cut by a rounded parent, not the same colour as what is behind).
 - **Padding / spacing**: all four padding edges, and auto-layout `itemSpacing` against the real
   gap between child elements.
   - Pages often keep that space inside the children (`<li>` with padding) or add a decorative
@@ -640,7 +665,7 @@ Matching is anchored on the design side, so by default an element the design nev
 800×200 banner across the top of the page — produces no gap at all and the check passes without a
 word. `"compare": { "extras": "list" }` adds a list of such elements to the report. **It only
 lists**: the gate, the exit code, the fidelity score, the `summary` counts and `--baseline` are exactly
-what they would be without it. The anonymous statistics gain one number, how many such elements were
+what they would be without it. To fail on them, use [`gate.strict`](#strict-mode-gatestrict). The anonymous statistics gain one number, how many such elements were
 found, and never which ones. The default is `"none"`; any value
 other than `none` / `list` is a config error (exit 2) — it is a string, not a boolean, so a typo
 like `"false"` fails loudly.
@@ -911,7 +936,7 @@ Action inputs: `config` / `target` / `working-directory` / `version` / `figma-to
 - `severity` — **closed set** (spelling and membership frozen): `none` / `minor` / `medium` / `serious` / `critical`. `status`: `mismatch` / `missing`.
 - `unmatched[].reason` — **open set**: parsers must tolerate unknown values; known spellings never change. Currently: `no-anchor`, `ambiguous-or-missing-text`, `text-not-found`, `randomized-id`, `size-implausible`, `ambiguous-name`.
 - `nodes[].matchedBy` — **open set**, same rule. Currently: `selector`, `explicit`, `auto-text`, `auto-name`, `auto-container`, `auto-shared`, `auto-picture`.
-- `extras` (per report, `compare.extras`) — `null` when the list is off (the default, `check --reverse`, and every report written before the field existed); otherwise `{ "total": n, "items": [{ "selector", "tag", "box" }] }`, where `total: 0` with empty `items` means "on, nothing found". `items` is sorted largest first and capped at 20 per page; `total` counts them all. Items carry no element text. Never affects the gate or the score.
+- `extras` (per report, `compare.extras` or `gate.strict`) — `null` when the list is off (the default, `check --reverse`, and every report written before the field existed); otherwise `{ "total": n, "items": [{ "selector", "tag", "box" }] }`, where `total: 0` with empty `items` means "on, nothing found". `items` is sorted largest first and capped at 20 per page (1,000 with `gate.strict`); `total` counts them all. Items carry no element text. Never affects the score, and the gate only with `gate.strict`.
 - `nodes[].diffs[].accepted` (2.5.0) — the reason from the config's `accept` entry that took this gap; such a gap is always `"soft": true`. The key is **absent** when the gap was not accepted, so reports from configs without `accept` are byte-for-byte what they were.
 - `fontsNotLoaded` (per report, 2.5.0) — web fonts the page uses that did not load, as `"family weight style"` (at most 20), or `null` when everything loaded (and in every report written before the field existed). Capture waits up to 3 s for `document.fonts.ready` first; a face still `loading` after that, or in `error` (wrong URL, blocked, CORS), is listed. Fonts that are declared but never used are not downloaded and never listed. When it is set, text was measured with a fallback font, so `check` and the Markdown report say so: the text gaps on that page may all come from this one cause. Never affects the gate or the score.
 - `direction` (top level, since 2.0.0) — **closed set**: `forward` (a normal `check`) / `reverse` (`check --reverse`: expected and actual swapped, never gated). Always written; files without it read as `forward`. Readers accept exactly the lowercase strings `"forward"` and `"reverse"` — any other value (other casing, a number, `null`) is an error, not a guess. `parity report` does not gate a reverse report, and `parity push` refuses one.
@@ -996,7 +1021,7 @@ for, how long it is kept — is **<https://stats.cornhsu.com/>**.
 | `data.severity` | Gap counts per severity: `critical`, `serious`, `medium`, `minor` |
 | `data.props` | For each property with at least one gap: how many gaps, how many were `missing`, and how many fall in each range of `abs(delta)` — px for lengths (`offsetX`/`offsetY`, size, padding, `itemSpacing`, `cornerRadius`, `fontSize`, `lineHeight`, `letterSpacing`, `borderWidth`, `shadow`, `mainAxisOffset`, `crossAxisOffset`, `outlineWidth`: <1, 1–2, 2–4, 4–8, 8–16, 16–32, ≥32), ΔE for `color`, `background`, `borderColor`, `shadowColor`, `gradient`, `outlineColor`, `imageColor` (<1, 1–2, 2–5, 5–10, 10–20, ≥20), weight steps for `fontWeight` (<100, 100–200, 200–300, ≥300), a 0–1 difference for `opacity` and `image` (<0.05, 0.05–0.1, 0.1–0.25, 0.25–0.5, ≥0.5), and lines for `lineCount` (1, 2, 3–4, 5 or more). `fontFamily`, `text`, `childOrder`, `fontStyle`, `textDecoration`, `textTransform`, `textAlign`, `relation` have no ranges, only counts: never the text, the layer names or the values |
 | `data.unmatchedBy` | Design nodes that could not be matched, counted per reason: `no-anchor`, `ambiguous-or-missing-text`, `text-not-found`, `randomized-id`, `size-implausible`, `ambiguous-name`, or `other` for any reason this version does not list. Only reasons with at least one node; `{}` when everything matched. Never the layer names |
-| `data.extras` | How many extra page elements `compare.extras` found, summed over all pages (the total, before the 20-per-page cap). Only present when the list is on. Never their selectors, tags or boxes |
+| `data.extras` | How many extra page elements `compare.extras` (or `gate.strict`) found, summed over all pages (the total, before the 20-per-page cap). Only present when the list is on. Never their selectors, tags or boxes |
 
 **Never sent:** URLs, routes, page or layer names, selectors, file names or paths, screenshots, colour
 values, design content, text from the page or the design, image contents or image hashes, tokens,

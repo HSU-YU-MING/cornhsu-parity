@@ -83,6 +83,42 @@ public class FigmaParserTests
         Assert.Equal(12, node.CornerRadius);
     }
 
+    private const string Blue = """ "fills": [{ "type": "SOLID", "color": { "r": 0, "g": 0, "b": 1, "a": 1 } }] """;
+    private const string White = """ "fills": [{ "type": "SOLID", "color": { "r": 1, "g": 1, "b": 1, "a": 1 } }] """;
+    private const string Inner = """ "id": "2", "name": "in", "absoluteBoundingBox": { "x": 0, "y": 0, "width": 50, "height": 50 } """;
+
+    [Theory]
+    // Figma 在直角時省略 cornerRadius:看得見的直角就是 0,頁面做成圓角才報得出來
+    [InlineData("RECTANGLE", Blue, "", 0.0)]
+    [InlineData("FRAME", """ "strokes": [{ "type": "SOLID" }], "strokeWeight": 1 """, "", 0.0)]
+    [InlineData("RECTANGLE", """ "fills": [{ "type": "IMAGE" }] """, "", 0.0)]
+    // 直角看不見,或本來就不是方框:照舊不比
+    [InlineData("FRAME", """ "fills": [] """, "", null)]
+    [InlineData("FRAME", White, "", null)]
+    [InlineData("ELLIPSE", Blue, "", null)]
+    [InlineData("VECTOR", Blue, "", null)]
+    [InlineData("RECTANGLE", Blue, """ "cornerRadius": 12, """, null)]
+    [InlineData("RECTANGLE", Blue, """ "rectangleCornerRadii": [0, 8, 0, 0], """, null)]
+    public void A_visible_square_corner_is_zero_not_unknown(string type, string paint, string parent, double? expected)
+    {
+        var root = FigmaNodeParser.Parse(JsonNode.Parse($$"""
+            { "id": "1", "name": "out", "type": "FRAME", {{parent}} {{White}},
+              "absoluteBoundingBox": { "x": 0, "y": 0, "width": 200, "height": 200 },
+              "children": [{ "type": "{{type}}", {{Inner}}, {{paint}} }] }
+            """)!);
+        Assert.Equal(expected, Assert.Single(root.Children).CornerRadius);
+    }
+
+    [Fact]
+    public void A_square_shape_next_to_a_mask_may_be_cut_by_it_so_its_corners_are_unknown()
+    {
+        var root = FigmaNodeParser.Parse(JsonNode.Parse($$"""
+            { "id": "1", "name": "out", "type": "FRAME", "absoluteBoundingBox": { "x": 0, "y": 0, "width": 200, "height": 200 },
+              "children": [{ "id": "3", "name": "m", "type": "ELLIPSE", "isMask": true }, { "type": "RECTANGLE", {{Inner}}, {{Blue}} }] }
+            """)!);
+        Assert.Null(root.Children[1].CornerRadius);
+    }
+
     [Fact]
     public void First_visible_solid_fill_wins_and_both_opacities_multiply_into_alpha()
     {

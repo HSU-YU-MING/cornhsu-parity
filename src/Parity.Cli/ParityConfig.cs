@@ -440,8 +440,15 @@ public sealed class ParityConfig
     /// <summary>compare.position:"relative"(預設,比相對位置)/ "none"(不比位置)。</summary>
     public bool ComparePosition => !string.Equals(Compare.Position, "none", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>compare.extras:"none"(預設)/ "list"(列出實作端多出來的元件,永遠不擋)。</summary>
-    public bool ListExtras => string.Equals(Compare.Extras, "list", StringComparison.OrdinalIgnoreCase);
+    /// <summary>compare.extras:"none"(預設)/ "list"(列出實作端多出來的元件,不擋)。gate.strict 也會打開它,而且會擋。</summary>
+    public bool ListExtras => Gate.Strict || string.Equals(Compare.Extras, "list", StringComparison.OrdinalIgnoreCase);
+
+    /// <summary><c>gate.strict</c> 會擋的未配對原因:設計稿的文字整頁都找不到。其他原因多半只是配不到,不代表頁面做錯。</summary>
+    internal const string StrictUnmatchedReason = "text-not-found";
+
+    /// <summary>實際要擋的未配對原因:設定的 failOnUnmatched,加上 strict 帶進來的那一個。</summary>
+    private IReadOnlyList<string> GatedReasons
+        => Gate.Strict ? [.. Gate.FailOnUnmatched, StrictUnmatchedReason] : Gate.FailOnUnmatched;
 
     /// <summary>compare.images:"none"(預設)/ "soft"(比圖片內容,會列出、不擋)。載入時已驗過只有這兩種。</summary>
     public bool CompareImages => string.Equals(Compare.Images, "soft", StringComparison.OrdinalIgnoreCase);
@@ -451,6 +458,7 @@ public sealed class ParityConfig
     {
         "gate" => TextComparison.Gate,
         "none" => TextComparison.None,
+        _ when Gate.Strict => TextComparison.Gate,
         _ => TextComparison.Soft,
     };
 
@@ -471,6 +479,8 @@ public sealed class ParityConfig
             reasons.Add($"has {string.Join("/", Gate.FailOn)} severity diffs");
         if (UnmatchedGateFailure(report) is { } unmatched)
             reasons.Add(unmatched);
+        if (DescribeExtrasGate(report, ConsoleText.Safe) is { } extras)
+            reasons.Add(extras);
         return reasons.Count == 0 ? null : string.Join("; ", reasons);
     }
 
@@ -485,7 +495,7 @@ public sealed class ParityConfig
     /// <summary>同一句話有兩個出口,怕的東西不同:主控台怕控制字元,Markdown 怕語法。所以字串怎麼包由呼叫端決定。</summary>
     private string? DescribeUnmatchedGate(FidelityReport report, Func<string, string> name, Func<string, string> reason)
     {
-        var gated = Gate.FailOnUnmatched;
+        var gated = GatedReasons;
         if (gated.Count == 0) return null;
         var all = gated.Contains("*");
         var hits = report.Unmatched
@@ -500,16 +510,31 @@ public sealed class ParityConfig
             var more = g.Count() > namesPerReason ? $", +{g.Count() - namesPerReason} more" : "";
             return $"{reason(g.Key)}: {string.Join(", ", names)}{more}";
         });
-        return $"{hits.Count} unmatched design node{(hits.Count == 1 ? "" : "s")} blocked by gate.failOnUnmatched " +
+        return $"{hits.Count} unmatched design node{(hits.Count == 1 ? "" : "s")} blocked by {(Gate.FailOnUnmatched.Count == 0 ? "gate.strict" : "gate.failOnUnmatched")} " +
             $"({string.Join("; ", byReason)})";
     }
 
-    /// <summary>Markdown 報告的警示:各報告被 failOnUnmatched 擋下的節點(空 = 沒有),附 route 前綴。圖層名放進程式碼區段。</summary>
+    /// <summary>gate.strict:頁面上有設計稿沒有的元素 → 說明(null = 不擋)。selector 來自頁面,怎麼包由呼叫端決定。</summary>
+    private string? DescribeExtrasGate(FidelityReport report, Func<string, string> name)
+    {
+        if (!Gate.Strict || report.Extras is not { Total: > 0 } extras) return null;
+        const int shown = 5;
+        var more = extras.Total > shown ? $", +{extras.Total - shown} more" : "";
+        return $"{extras.Total} element{(extras.Total == 1 ? "" : "s")} on the page with no node in the design, blocked by gate.strict " +
+            $"({string.Join(", ", extras.Items.Take(shown).Select(e => name(e.Selector)))}{more})";
+    }
+
+    /// <summary>Markdown 報告的警示:各報告被 failOnUnmatched、strict 擋下的東西(空 = 沒有),附 route 前綴。圖層名放進程式碼區段。</summary>
     public List<MarkdownNote> UnmatchedGateNotes(IEnumerable<FidelityReport> reports)
-        => CollectNotes(reports, r => DescribeUnmatchedGate(r, MarkdownReport.Name, MarkdownReport.Word));
+        => CollectNotes(reports, r => string.Join("; ", new[]
+        {
+            DescribeUnmatchedGate(r, MarkdownReport.Name, MarkdownReport.Word), DescribeExtrasGate(r, MarkdownReport.Name),
+        }.OfType<string>()) is { Length: > 0 } note ? note : null);
 
     /// <summary>GATE FAIL / PASS 那一行括號裡的把關條件。failOnUnmatched 沒設時與以前一字不差(含 failOn 空的 "fail on: ")。</summary>
-    public string GateCriteria()
+    public string GateCriteria() => Gate.Strict ? $"{BaseCriteria()}; strict: wrong text, missing text, extra elements" : BaseCriteria();
+
+    private string BaseCriteria()
     {
         if (Gate.FailOnUnmatched.Count == 0) return $"fail on: {string.Join(", ", Gate.FailOn)}";
         var unmatched = $"fail on unmatched: {string.Join(", ", Gate.FailOnUnmatched)}";
@@ -754,4 +779,11 @@ public sealed class GateConfig
     /// 拼錯的原因載入時就報錯(exit 2):永遠對不到的原因會讓 gate 靜靜失效。<c>check --baseline</c> 不套用。
     /// </summary>
     public List<string> FailOnUnmatched { get; set; } = [];
+
+    /// <summary>
+    /// 嚴格模式:文字寫錯、設計稿的文字整頁找不到、頁面多出設計稿沒有的元素,三種都擋。等於一次打開 <c>compare.text: "gate"</c>、
+    /// <c>failOnUnmatched: ["text-not-found"]</c>,再加上多餘元素也擋(只有這裡打得開)。預設 false:結果與以前一樣。
+    /// <c>check --baseline</c> 時只擋比基準多出來的(<see cref="StrictGate"/>)。明寫 <c>compare.text: "none"</c> 就照舊不比文字。
+    /// </summary>
+    public bool Strict { get; set; }
 }
