@@ -70,7 +70,7 @@ PR comment, updating the same comment rather than adding new ones.
 | Compared properties | Size, padding, spacing, typography, color (CIEDE2000 ΔE), relative position — **absolute coordinates are deliberately excluded** (they are guaranteed false positives in a flexible layout) — plus soft hints that never gate: text, fonts, borders, outlines, shadows, gradients, image content and color, and text that slips out of its container |
 | Design sources | 5: the Figma API, a Figma `.fig` file (no API), a rendering snapshot, an image + annotations (pixel sampling — any tool that exports a PNG works), or JSON |
 | Implementation sources | The web (including **shadow DOM, same-origin iframes, and multiple responsive breakpoints**) plus **Electron** (attached to the live window over CDP) |
-| Tests | **1839**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
+| Tests | **1843**, covering the CIEDE2000 reference data set (Sharma), match disambiguation, position false-positive guards, image sampling, and real-browser capture regressions |
 | Proven in CI | The GitHub Action is validated by **real PRs in an external repo**: blocking the PR, commenting automatically (updating in place), and baseline regression gating |
 | Proven in production | **All 26 pages of cornhsu.com are gated by Parity itself** — dogfooding has already found and fixed three flaky root causes (most recently a scroll-triggered entrance animation; see 0.11.1) |
 
@@ -602,7 +602,9 @@ unaffected and works as usual).
    when several plausibly sized elements carry the name, Parity keeps the ones inside the element its
    nearest matched ancestor got, then the ones holding the most of its already-matched content; if
    more than one is still left, the node is listed as `ambiguous-name` rather than taking the first one
-   (versions before 2.5.0 took the first in document order)
+   (versions before 2.5.0 took the first in document order). The same holds the other way round: when
+   more layers share the name than the page has elements for it, a layer needs that kind of evidence
+   to be matched
 3. **Container inference**: an unmatched container is inferred from its already-matched descendants
    (pure structure — no guessing): starting at their lowest common ancestor and moving outward, Parity
    takes the layer whose size is closest to the design frame. The walk stops at a layer that already

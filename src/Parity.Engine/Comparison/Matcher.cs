@@ -16,7 +16,7 @@ public sealed record MatchResult(
 /// 節點配對(規畫書 4.7)——以設計端為錨,自動優先、只補漏:
 ///   1. 手動錨點(map 檔或 data-parity,擷取端已標成 ExplicitMatch)→ 最高優先
 ///   2. 文字錨點:TEXT 節點文字 ↔ 頁面元素文字(兩邊都唯一才配;多個同文字時先用圖層名、再看它在哪一區,仍不硬湊)
-///   3. 圖層名 ↔ DOM id / class / aria-label / data-testid(唯一才配;多個同名時看它在哪一區、裡面有什麼,仍分不出就 ambiguous-name)
+///   3. 圖層名 ↔ DOM id / class / aria-label / data-testid(唯一才配;多個同名、或同名的圖層比元素多時,看它在哪一區、裡面有什麼,仍分不出就 ambiguous-name)
 ///   4. 容器推論:配不到的容器,用「已配對子孫的最近共同祖先(LCA)」反推——純結構、不猜
 ///   5. 圖片與圖示:這一區只有一張大小對得上,或設計與頁面這一區都只剩一張(auto-picture)
 /// 配不到 → 誠實進未配對清單,不假裝全對上。文字節點的文字整頁都找不到(擷取端有給整頁文字時才判斷)
@@ -177,6 +177,28 @@ public static class Matcher
 
         var pending = new List<(DesignNode Node, string Reason)>();
         var tied = new List<(DesignNode Node, List<RenderedNode> Options)>();
+        // 設計稿好幾個圖層同名、頁面上對得上的元素比較少:不知道哪一個沒有對應的元素,先到先得就是拿圖層順序猜
+        // (真實設計稿的留言頁有 6 個 like,頁面只有一個,排最前面的拿走,裡面的圖示跟著錯)。留給 PairContestedNames 看區域與內容
+        var contested = new List<(DesignNode Node, List<RenderedNode> Options)>();
+        var namesakes = stillRemaining
+            .Select(d => (Node: d, Key: NormalizeName(d.Name)))
+            .Where(t => t.Key.Length > 0)
+            .GroupBy(t => t.Key, t => t.Node)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        // 同名的一層包一層(Button 裡面還有 Button)是同一個東西,只算最外層
+        int Claimants(string key, List<RenderedNode> options)
+        {
+            var same = namesakes[key];
+            if (same.Count == 1) return 1;
+            return same.Count(n => !HasNamesakeAbove(n, same) && options.Any(r => SizePlausible(n, r)));
+        }
+        bool HasNamesakeAbove(DesignNode n, List<DesignNode> same)
+        {
+            for (var p = parentOf.GetValueOrDefault(n); p is not null; p = parentOf.GetValueOrDefault(p))
+                if (same.Contains(p, ReferenceEqualityComparer.Instance)) return true;
+            return false;
+        }
+
         foreach (var d in stillRemaining)
         {
             var key = NormalizeName(d.Name);
@@ -189,7 +211,9 @@ public static class Matcher
             var named = candidates.Where(r => !taken.Contains(r) && NameMatches(r, key)).ToList();
             var plausible = named.Where(r => SizePlausible(d, r)).ToList();
 
-            if (plausible.Count == 1)
+            if (plausible.Count > 0 && plausible.Count < Claimants(key, plausible))
+                contested.Add((d, plausible));
+            else if (plausible.Count == 1)
                 Pair(d, plausible[0], "auto-name");
             else if (plausible.Count > 1)
                 tied.Add((d, plausible)); // 等全部唯一的都配完,區域與內容的線索才最多
@@ -234,6 +258,40 @@ public static class Matcher
             }
         }
 
+        // 同名的圖層比元素多時,一輪先全部看完再配(跟 PairRepeatedText 一樣):有證據(區域,或裡面已配對的內容)
+        // 而且只剩一個元素、又沒有別的圖層也指到它,才配
+        bool PairContestedNames()
+        {
+            var any = false;
+            while (true)
+            {
+                contested.RemoveAll(t => matchedByDesign.ContainsKey(t.Node.Id));
+                var claims = new Dictionary<RenderedNode, List<DesignNode>>(ReferenceEqualityComparer.Instance);
+                foreach (var (d, options) in contested)
+                {
+                    var left = options.Where(r => !taken.Contains(r)).ToList();
+                    var evidence = RegionOf(d, parentOf, matchedByDesign) is not null
+                        || left.Any(r => d.DescendantsAndSelf().Skip(1).Any(c =>
+                            matchedByDesign.TryGetValue(c.Id, out var inner) && !ReferenceEquals(inner, r) && chainOf[inner].Contains(r, ReferenceEqualityComparer.Instance)));
+                    if (!evidence) continue;
+                    left = ByContext(d, left, parentOf, matchedByDesign, chainOf);
+                    if (left.Count != 1) continue;
+                    if (!claims.TryGetValue(left[0], out var claimants)) claims[left[0]] = claimants = [];
+                    claimants.Add(d);
+                }
+
+                var progressed = false;
+                foreach (var (r, claimants) in claims)
+                {
+                    if (claimants.Count != 1) continue;
+                    Pair(claimants[0], r, "auto-name");
+                    pending.RemoveAll(t => ReferenceEquals(t.Node, claimants[0]));
+                    progressed = any = true;
+                }
+                if (!progressed) return any;
+            }
+        }
+
         // 一個解開了,可能成為別人的區域或內容線索,所以反覆到沒有進展為止。順序固定,結果也固定。
         // 每一輪文字先配:按鈕的字和框搶同一個元素時,字先拿,框由第 3.5 關共用同一個元素
         for (var progressedByContext = true; progressedByContext;)
@@ -248,8 +306,9 @@ public static class Matcher
                 tied.RemoveAt(i--);
                 progressedByContext = true;
             }
+            progressedByContext |= PairContestedNames();
         }
-        foreach (var (d, options) in tied)
+        foreach (var (d, options) in tied.Concat(contested))
             pending.Add((d,
                 options.All(taken.Contains) ? NoNameHit(d)       // 同名的都被別人配走了
                 : TextNotFound(d) ? "text-not-found"            // 文字整頁都沒有:元件不見,比「分不出來」更有用
@@ -391,7 +450,7 @@ public static class Matcher
                 }
             }
         }
-        while (PairRepeatedText() || PairPictures());
+        while (PairRepeatedText() || PairContestedNames() || PairPictures());
 
         foreach (var (node, reason) in pending)
             unmatched.Add(new UnmatchedNode(node.Name, node.Id,
