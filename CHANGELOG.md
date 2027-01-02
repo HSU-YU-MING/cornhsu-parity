@@ -55,6 +55,14 @@ too, so some nodes that used to be unmatched are compared for the first time; re
   *When the design repeats a text more often than the page has elements for it, the first layer no longer takes the element. It is resolved by region or listed as unmatched.
   23 of 3,176 seeded faults no longer turn CI red: the red came from invented differences on an unrelated element with the same text. Use `gate.failOnUnmatched` to block on missing elements.*
 
+- **修正:設計稿有好幾個同名的圖層、頁面上對得上的元素比較少時,也不再先到先得**。跟上一條同一個問題,發生在圖層名那一關。
+  現在要有證據(在同一個已配對的區域,或裡面的內容已經配在那個元素裡)才配,看不出來就列 `ambiguous-name`。同名的一層包一層(Button 裡面還有 Button)算同一個,照舊配外層。
+  - **實測**:同樣那 57 個真實設計稿畫面,落在錯誤區塊的配對 54 → 39,落在正確區塊的 668 → 655,硬落差 1,162 → 1,035;上面那 3 張配錯的圖片都不再配錯。
+    少掉的正確配對多半是以前碰巧拿對的,例如設計稿有好幾個同名圖示、頁面只有一個。
+    評估語料條件 A 完全不變;條件 B 配對正確 5,389 → 5,409、配錯 54 → 46、假硬落差 133 → 122、基準頁紅燈 14 → 13。植入錯誤(3,176 例)直接回報多 3 例、少 0 例。
+  *The same first-come-first-served problem is fixed for layer names: when several layers share a name and the page has fewer matching elements,
+  Parity needs evidence (the same matched region, or matched content inside) before pairing, otherwise the layers are listed as `ambiguous-name`.*
+
 - **儀表板前端的相依**(不影響出貨的套件:`web/` 建到 `Parity.Server`,NuGet／npm 的工具不帶它):react、react-dom 19.2.8 → 19.3.1,
   @types/react 19.3.4、@types/react-dom 19.3.0(合併 dependabot #126)。`web/` 建置通過,`npm audit` 0。
 
