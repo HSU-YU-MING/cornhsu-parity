@@ -424,6 +424,71 @@ public class DiffEngineTests
         Assert.Equal(["fontSize", "color"], Engine.Diff(new NodePair(design, partlyReported, "auto-text")).Diffs.Select(d => d.Prop));
     }
 
+    private static NodePair Menu(string? align, params RenderedNode[] items)
+    {
+        // 設計稿:兩行文字直接排,間距 31
+        var design = Design("d1", "menu", box: new Box(0, 0, 300, 71), itemSpacing: 31, layoutMode: "VERTICAL", children:
+        [
+            Design("d2", "a", DesignNodeType.Text, box: new Box(0, 0, 300, 20)),
+            Design("d3", "b", DesignNodeType.Text, box: new Box(0, 51, 300, 20)),
+        ]);
+        return new NodePair(design with { PrimaryAxisAlignItems = align },
+            Rendered("ul", "ul", box: new Box(0, 0, 300, 103), children: items), "auto-container");
+    }
+
+    private static (NodePair Pair, Dictionary<string, RenderedNode> By) PaddedList(double secondTextY)
+    {
+        // 頁面:li 上下各有內距、彼此貼著,留白在 li 裡面
+        var (a, b) = (Rendered("#a", "a", box: new Box(0, 16, 300, 20)), Rendered("#b", "a", box: new Box(0, secondTextY, 300, 20)));
+        var pair = Menu(null, Rendered("li:nth-of-type(1)", "li", box: new Box(0, 0, 300, 52), children: a),
+            Rendered("li:nth-of-type(2)", "li", box: new Box(0, 51, 300, 52), children: b));
+        return (pair, new() { ["d2"] = a, ["d3"] = b });
+    }
+
+    [Fact]
+    public void Item_spacing_made_by_padding_inside_the_children_is_not_a_gap()
+    {
+        var (pair, by) = PaddedList(secondTextY: 67); // 文字之間 31,跟設計稿一樣
+        Assert.DoesNotContain(Engine.Diff(pair, null, by).Diffs, d => d.Prop == "itemSpacing");
+    }
+
+    [Fact]
+    public void Item_spacing_is_measured_between_the_elements_the_design_children_matched()
+    {
+        var (pair, by) = PaddedList(secondTextY: 47); // 文字之間只剩 11
+        var spacing = Assert.Single(Engine.Diff(pair, null, by).Diffs, d => d.Prop == "itemSpacing");
+        Assert.Equal(("31", "11"), (spacing.Expected, spacing.Actual));
+    }
+
+    [Fact]
+    public void Item_spacing_is_skipped_when_the_structures_differ_and_the_children_are_unmatched()
+    {
+        // 多一個子元素:直接子元素之間的距離跟設計稿的間距不是同一件事
+        var extra = Menu(null, Rendered("#a", "p", box: new Box(0, 0, 300, 20)), Rendered("hr", "hr", box: new Box(0, 30, 300, 1)),
+            Rendered("#b", "p", box: new Box(0, 51, 300, 20)));
+        Assert.DoesNotContain(Engine.Diff(extra).Diffs, d => d.Prop == "itemSpacing");
+
+        // 多的那個是絕對定位的裝飾:不算,剩下的照樣量得出來
+        var decorated = Menu(null, Rendered("#a", "p", box: new Box(0, 0, 300, 20)),
+            Rendered("i", "i", box: new Box(0, 30, 300, 1)) with { OutOfFlow = true }, Rendered("#b", "p", box: new Box(0, 30, 300, 20)));
+        Assert.Equal("10", Assert.Single(Engine.Diff(decorated).Diffs, d => d.Prop == "itemSpacing").Actual);
+    }
+
+    [Fact]
+    public void Item_spacing_is_skipped_when_unmatched_children_have_another_length()
+    {
+        var (pair, _) = PaddedList(secondTextY: 67); // 同樣的頁面,但文字沒配到:li 比設計的文字高,留白在裡面
+        Assert.DoesNotContain(Engine.Diff(pair).Diffs, d => d.Prop == "itemSpacing");
+    }
+
+    [Fact]
+    public void Item_spacing_means_nothing_when_the_space_is_distributed()
+    {
+        RenderedNode[] items = [Rendered("#a", "p", box: new Box(0, 0, 300, 20)), Rendered("#b", "p", box: new Box(0, 30, 300, 20))];
+        Assert.Contains(Engine.Diff(Menu("MIN", items)).Diffs, d => d.Prop == "itemSpacing");
+        Assert.DoesNotContain(Engine.Diff(Menu("SPACE_BETWEEN", items)).Diffs, d => d.Prop == "itemSpacing");
+    }
+
     [Fact]
     public void Item_spacing_needs_two_children_on_both_sides()
     {
