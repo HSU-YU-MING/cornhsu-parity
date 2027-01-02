@@ -27,6 +27,7 @@ internal sealed record ConfigSummary(
     IReadOnlyList<string> FailOn,
     IReadOnlyList<string> FailOnUnmatched,
     double MinMatchRate,
+    bool Strict,
     string ComparePosition,
     string CompareExtras,
     string CompareText,
@@ -65,6 +66,7 @@ internal sealed record ConfigSummary(
             FailOn: config.Gate.FailOn.Select(s => s.ToLowerInvariant()).ToList(), // 載入時已驗過只有四個等級名
             FailOnUnmatched: config.Gate.FailOnUnmatched.Select(s => s.ToLowerInvariant()).ToList(), // 載入時已驗過:已知原因或 "*"
             MinMatchRate: config.Gate.MinMatchRate,
+            Strict: config.Gate.Strict,
             // 載入時已驗過只有 relative/none(不分大小寫);印引擎讀到的小寫值
             ComparePosition: config.Compare.Position.ToLowerInvariant() is "relative" or "none" ? config.Compare.Position.ToLowerInvariant() : "<other>",
             // 同上:載入時已驗過只有 none/list
@@ -97,6 +99,7 @@ internal sealed record ConfigSummary(
         yield return $"gate.failOn: {(FailOn.Count == 0 ? "(empty)" : string.Join(", ", FailOn))}";
         yield return $"gate.failOnUnmatched: {(FailOnUnmatched.Count == 0 ? "(empty)" : string.Join(", ", FailOnUnmatched))}";
         yield return $"gate.minMatchRate: {N(MinMatchRate)}";
+        yield return $"gate.strict: {(Strict ? "true" : "false")}";
         yield return $"compare.position: {ComparePosition}";
         yield return $"compare.extras: {CompareExtras}";
         yield return $"compare.text: {CompareText}";

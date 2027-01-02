@@ -206,7 +206,7 @@ public static class MarkdownReport
         IReadOnlyList<FidelityReport> reports, bool gateFail,
         BaselineComparison? baseline = null, DesignTokens? tokens = null,
         IReadOnlyList<MarkdownNote>? gateNotes = null,
-        string? figmaFileKey = null, int? baselineScore = null)
+        string? figmaFileKey = null, int? baselineScore = null, bool extrasGated = false)
     {
         var score = FidelityScore.Compute(reports);
         var total = reports.Sum(r => r.Summary.DesignNodes);
@@ -373,17 +373,17 @@ public static class MarkdownReport
         if (extras.Count > 0)
         {
             var extrasTotal = extras.Sum(x => x.Extras.Total);
-            sb.AppendLine($"### Extra elements ({extrasTotal}) — on the page, but no node in the design (listed only, never gated)");
+            sb.AppendLine($"### Extra elements ({extrasTotal}) — on the page, but no node in the design{(extrasGated ? "" : " (listed only, never gated)")}");
             sb.AppendLine();
             sb.AppendLine(multi ? "| Route | Element | Tag | Size and position |" : "| Element | Tag | Size and position |");
             sb.AppendLine(multi ? "|---|---|---|---|" : "|---|---|---|");
             foreach (var (route, x) in extras)
-                foreach (var e in x.Items)
+                foreach (var e in x.Items.Take(Comparison.ExtrasFinder.MaxItems)) // gate.strict 的報告帶得更多,PR 留言放不下
                 {
                     var cells = $"{Code(e.Selector, MaxSelectorCell)} | {Code(e.Tag, 40)} | {ExtraBox.Describe(e.Box)} |";
                     sb.AppendLine(multi ? $"| {Word(route)} | {cells}" : $"| {cells}");
                 }
-            var unlisted = extras.Sum(x => x.Extras.Total - x.Extras.Items.Count);
+            var unlisted = extras.Sum(x => x.Extras.Total - Math.Min(x.Extras.Items.Count, Comparison.ExtrasFinder.MaxItems));
             if (unlisted > 0)
             {
                 sb.AppendLine();
@@ -495,7 +495,9 @@ public static class MarkdownReport
 /// <summary>多餘元件的框寫給人看(主控台與 Markdown 共用):<c>800×200 at (0, 0)</c>,四捨五入到整數 px。</summary>
 public static class ExtraBox
 {
-    public static string Describe(Box b) => $"{N(b.W)}×{N(b.H)} at ({N(b.X)}, {N(b.Y)})";
+    public static string Describe(Box b) => $"{Size(b)} at ({N(b.X)}, {N(b.Y)})";
+
+    public static string Size(Box b) => $"{N(b.W)}×{N(b.H)}";
 
     private static string N(double v)
     {

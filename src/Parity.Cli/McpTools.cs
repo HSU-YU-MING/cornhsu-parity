@@ -341,7 +341,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 (verdict, reasons) = ("untrusted", integrity);
             else if (useBaseline && await LatestBaselineAsync(config) is { } baseline)
             {
-                var cmp = BaselineComparer.Compare(DiffRecord.FromReports(reports), baseline.Diffs, DiffRecord.KeysOf(reports));
+                var cmp = StrictGate.Compare(config, reports, baseline.Diffs);
                 verdict = cmp.HasRegressions ? "fail" : "pass";
                 reasons = cmp.HasRegressions ? [$"{cmp.Regressions.Count} new and {cmp.Worsened.Count} worsened gap(s) vs the baseline"] : [];
                 baselineNode = new JsonObject

@@ -465,6 +465,40 @@ public class CliBrowserTests
             """);
     }
 
+    [Fact]
+    public async Task Strict_blocks_extra_elements_and_with_a_baseline_only_the_new_ones()
+    {
+        using var dir = new TempDir();
+        const string strict = """{ "strict": true }""";
+        string With(string extra) => FaithfulDemoPage().Replace("<div class=\"hero-badge\"></div>", "<div class=\"hero-badge\"></div>" + extra);
+        static string Block(int top) => $"<div style=\"position:absolute;left:40px;top:{top}px;width:300px;height:60px;background:#f00\"></div>";
+
+        var faithful = await Cli.RunAsync("check", "--config", UnmatchedGateConfig(dir, "ok", FaithfulDemoPage(), strict), "--out", dir.File("r.json"));
+        if (Cli.BrowserMissing(faithful)) { Console.WriteLine(Skipped); return; }
+        Assert.Equal(0, faithful.ExitCode);
+
+        // 同一頁多一塊:沒開 strict 完全看不見,開了就擋
+        var off = await Cli.RunAsync("check", "--config", UnmatchedGateConfig(dir, "off", With(Block(420)), "{}"), "--out", dir.File("r.json"));
+        Assert.Equal(0, off.ExitCode);
+        var config = UnmatchedGateConfig(dir, "on", With(Block(420)), strict);
+        var on = await Cli.RunAsync("check", "--config", config, "--out", dir.File("r.json"));
+        Assert.Equal(1, on.ExitCode);
+        Assert.Contains("1 element on the page with no node in the design, blocked by gate.strict", on.Out);
+
+        // 收進基準之後不再擋;再多一塊才擋,而且只講新的那一塊
+        Assert.Equal(0, (await Cli.RunAsync("baseline", "save", "--config", config)).ExitCode);
+        Assert.Equal(0, (await Cli.RunAsync("check", "--baseline", "--config", config, "--out", dir.File("r.json"))).ExitCode);
+        UnmatchedGateConfig(dir, "on", With(Block(420) + Block(500)), strict);
+        var more = await Cli.RunAsync("check", "--baseline", "--config", config, "--out", dir.File("r.json"));
+        Assert.Equal(1, more.ExitCode);
+        Assert.Contains("new 1", more.Out);
+
+        // 少了按鈕:文字不見也是新的
+        UnmatchedGateConfig(dir, "on", FaithfulDemoPage(button: false), """{ "strict": true, "failOn": [] }""");
+        var gone = await Cli.RunAsync("check", "--baseline", "--config", config, "--out", dir.File("r.json"));
+        Assert.Contains("‹cta-label› missing", gone.Out);
+    }
+
     private static Dictionary<string, string> UnmatchedReasons(string reportPath)
     {
         using var doc = JsonDocument.Parse(File.ReadAllText(reportPath));

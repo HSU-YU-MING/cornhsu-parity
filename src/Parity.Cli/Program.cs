@@ -95,7 +95,7 @@ internal static class CheckCommand
         {
             Console.WriteLine($"target \x1b[1m{ConsoleText.Safe(scan.Target.Route)}\x1b[0m → {ConsoleText.Safe(report.Url)}" +
                 (reverse ? "\x1b[36m (reverse: expected = implementation, actual = design)\x1b[0m" : ""));
-            PrintReport(report);
+            PrintReport(report, extrasGated: session.Config.Gate.Strict);
         }
 
         // JSON 輸出:機器與人都要(規畫書 0.1 決策總表)
@@ -172,7 +172,7 @@ internal static class CheckCommand
         Directory.CreateDirectory(Path.GetDirectoryName(full)!);
         File.WriteAllText(full, MarkdownReport.Render(
             reports, gateFail, baseline, tokens, gateNotes,
-            figmaFileKey: config.FigmaLinkFileKey, baselineScore: baselineScore));
+            figmaFileKey: config.FigmaLinkFileKey, baselineScore: baselineScore, extrasGated: config.Gate.Strict));
         Console.WriteLine($"markdown report: {full}");
     }
 
@@ -193,7 +193,6 @@ internal static class CheckCommand
             return 3;
         }
 
-        var current = DiffRecord.FromReports(reports);
         // db 不存在 = 還沒有 baseline。不開 BaselineStore(建構子會 migrate、建出空 db 留在 repo 裡)
         var dbPath = BaselineCommand.BaselineDbPath(session.Config);
         LatestBaseline? baseline = null;
@@ -218,9 +217,13 @@ internal static class CheckCommand
         }
 
         // failOnUnmatched 是一般模式的條件:回歸模式只比落差的新增/惡化(第一版刻意不套用),講明免得以為有擋
+        // (strict 的「文字不見」例外:它存進基準,只擋新的)
         if (session.Config.Gate.FailOnUnmatched.Count > 0)
             Console.WriteLine("\x1b[90mnote: gate.failOnUnmatched is not applied with --baseline (only new or worsened diffs gate).\x1b[0m");
-        var cmp = BaselineComparer.Compare(current, baseline.Diffs, DiffRecord.KeysOf(reports));
+        var cmp = StrictGate.Compare(session.Config, reports, baseline.Diffs);
+        if (StrictGate.BaselinePredatesStrict(session.Config, baseline.Diffs, cmp))
+            Console.WriteLine("\x1b[33mnote: this baseline has no missing or extra elements in it, so it was probably saved before gate.strict was on. " +
+                "If the ones below are already accepted, run `parity baseline save` once.\x1b[0m");
         WriteMarkdown(opts, session.Config, reports, cmp.HasRegressions, cmp, baselineScore: baseline.Score);
         Console.WriteLine($"\nvs baseline — \x1b[31mnew {cmp.Regressions.Count}\x1b[0m, " +
             $"\x1b[33mworsened {cmp.Worsened.Count}\x1b[0m, \x1b[32mfixed {cmp.Fixed.Count}\x1b[0m, unchanged {cmp.Unchanged}" +
@@ -259,7 +262,7 @@ internal static class CheckCommand
         }).ToList(),
     };
 
-    internal static void PrintReport(FidelityReport report)
+    internal static void PrintReport(FidelityReport report, bool extrasGated = false)
     {
         var s = report.Summary;
         Console.WriteLine($"  matched {s.Matched}/{s.DesignNodes} design nodes; {s.NodesWithDiffs} with diffs");
@@ -304,11 +307,12 @@ internal static class CheckCommand
         if (report.Extras is { Total: > 0 } extras)
         {
             Console.WriteLine($"  \x1b[36mextras: {extras.Total} element(s) on the page have no node in the design " +
-                "(listed only, never gated)\x1b[0m");
-            foreach (var e in extras.Items)
+                $"{(extrasGated ? "(gate.strict)" : "(listed only, never gated)")}\x1b[0m");
+            var shown = Math.Min(extras.Items.Count, Parity.Engine.Comparison.ExtrasFinder.MaxItems);
+            foreach (var e in extras.Items.Take(shown))
                 Console.WriteLine($"    \x1b[90m+\x1b[0m ‹{ConsoleText.Safe(e.Selector)}› <{ConsoleText.Safe(e.Tag)}> {ExtraBox.Describe(e.Box)}");
-            if (extras.Total > extras.Items.Count)
-                Console.WriteLine($"    \x1b[90m…and {extras.Total - extras.Items.Count} smaller one(s) " +
+            if (extras.Total > shown)
+                Console.WriteLine($"    \x1b[90m…and {extras.Total - shown} smaller one(s) " +
                     $"(report.json keeps the {extras.Items.Count} largest)\x1b[0m");
         }
         Console.WriteLine();
@@ -379,7 +383,7 @@ internal static class ReportCommand
             gateNotes: reverse ? [new MarkdownNote(CheckCommand.ReverseNote)]
                 : config.MatchIntegrityNotes(reports) is { Count: > 0 } integrity ? integrity
                 : config.UnmatchedGateNotes(reports),
-            figmaFileKey: config.FigmaLinkFileKey); // 與 check --md 同一條:圖層名連回 Figma 節點
+            figmaFileKey: config.FigmaLinkFileKey, extrasGated: config.Gate.Strict); // 與 check --md 同一條:圖層名連回 Figma 節點
 
         if (opts.GetValueOrDefault("--md") is { } mdPath)
         {
@@ -798,7 +802,12 @@ internal static class InitCommand
           "compare": { "position": "relative" },
           "tolerances": { "sizePx": 2, "spacingPx": 2, "colorDeltaE": 2.0 },
           "ignore": ["[data-parity-ignore]"],
-          "gate": { "failOn": ["critical", "serious"] }
+          "gate": {
+            "failOn": ["critical", "serious"],
+            // true = also fail on wrong text, missing text and elements the design does not have.
+            // Best with a baseline: turn it on, run `parity baseline save`, then `parity check --baseline`.
+            "strict": false
+          }
         }
         """;
 

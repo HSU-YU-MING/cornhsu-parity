@@ -51,6 +51,7 @@ public sealed class ScanSession : IAsyncDisposable
             {
                 ComparePosition = Config.ComparePosition,
                 ListExtras = extrasAllowed && Config.ListExtras,
+                MaxExtras = Config.Gate.Strict ? Parity.Engine.Comparison.ExtrasFinder.MaxItemsWhenGated : Parity.Engine.Comparison.ExtrasFinder.MaxItems,
                 CompareText = Config.CompareText,
             });
     }
