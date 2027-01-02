@@ -146,7 +146,8 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["description"] = "For proposing matches Parity could not find on its own. Returns the design layers or the page elements of one " +
                 "target as an indented tree, one node per line with its text and box. Design lines end with =E12 (already matched to that " +
                 "element), UNMATCHED, or - (never matched on its own); proposed=E12 after UNMATCHED means a proposal is already waiting for the " +
-                "user. Page lines start with the element number and end with =1:23 when that layer already has the element. Read both parts, then " +
+                "user. Page lines start with the element number and end with =1:23 when that layer already has the element. (+12) at the end means 12 " +
+                "lines inside are left out because nothing in them can be the match of an unmatched layer. Read both parts, then " +
                 "call parity_suggest_matches. Large pages cost many tokens: use it to set up matching once, not on every edit.",
             ["inputSchema"] = new JsonObject
             {
@@ -160,6 +161,11 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                     ["limit"] = new JsonObject
                     {
                         ["type"] = "integer", ["minimum"] = 1, ["maximum"] = MaxLines, ["description"] = $"How many lines (default {DefaultLines}).",
+                    },
+                    ["full"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["description"] = "List every line, also the ones left out as (+12). Default false; rarely needed.",
                     },
                     ["refresh"] = new JsonObject
                     {
@@ -229,7 +235,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 ListTargets => RunListTargets(new Args(args, "config")),
                 Check => await RunCheckAsync(new Args(args, "config", "target", "baseline", "limit", "includeSoft"), ct),
                 GetReport => RunGetReport(new Args(args, "config", "route", "prop", "minSeverity", "includeSoft", "offset", "limit")),
-                MatchContextTool => await RunMatchContextAsync(new Args(args, "config", "target", "part", "offset", "limit", "refresh"), ct),
+                MatchContextTool => await RunMatchContextAsync(new Args(args, "config", "target", "part", "offset", "limit", "refresh", "full"), ct),
                 SuggestMatches => RunSuggestMatches(new Args(args, "config", "target", "matches")),
                 _ => throw new McpProtocolException(-32602, $"Unknown tool: {name}"),
             };
@@ -496,6 +502,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         var offset = args.Int("offset", 0, int.MaxValue) ?? 0;
         var limit = args.Int("limit", 1, MaxLines) ?? DefaultLines;
 
+        var full = args.Bool("full") ?? false;
         var context = args.Bool("refresh") == true ? null : ContextOf(configPath, route);
         if (context is null)
         {
@@ -513,7 +520,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         }
 
         var waiting = context.Waiting(MatchSuggestions.Load(config).GetValueOrDefault(route) ?? []);
-        var lines = part == "design" ? context.DesignLines(waiting) : context.PageLines;
+        var lines = part == "design" ? context.DesignLines(waiting, full) : context.PageLines(full);
         var end = Math.Min(lines.Count, (int)Math.Min(int.MaxValue, (long)offset + limit));
         return new JsonObject
         {

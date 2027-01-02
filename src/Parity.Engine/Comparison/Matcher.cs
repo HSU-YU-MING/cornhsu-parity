@@ -716,7 +716,7 @@ public static class Matcher
     /// 之上不可能是同一個東西,拒當配對。已知極限:同尺寸的撞名(16×16 圖示 vs 16×16 圖示)
     /// 幾何分不出來,誠實放行——那要語意才殺得掉。
     /// </summary>
-    private static bool SizePlausible(DesignNode d, RenderedNode r)
+    public static bool SizePlausible(DesignNode d, RenderedNode r)
     {
         var da = Math.Max(1, d.Box.W) * Math.Max(1, d.Box.H);
         var ra = Math.Max(1, r.Box.W) * Math.Max(1, r.Box.H);
