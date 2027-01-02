@@ -103,12 +103,15 @@ too, so some nodes that used to be unmatched are compared for the first time; re
     `parity map` 遇到同名的圖層也自動改存 id(以前會配到順序在前面的那一個)。別的畫面的 id 條目不會互相干擾。
   - **實測**(盲測,agent 看不到答案):3 個非作者網頁(設計檔由網頁反向產生、圖層名換成 Figma 預設命名)上,只收高信心的提議,配對正確 55.6% → 85.6%,
     配錯 3 → 21 個。高信心的 244 個對 233 個,錯的全是差一層外框;中低信心的 130 個只對 27 個,所以整批接受只有高信心的。
-    樣本很小,而且不是人畫的設計稿。一頁大約用掉 7 萬個 token,適合設定時做一次。
+    樣本很小,而且不是人畫的設計稿。一頁大約用掉 7～15 萬個 token,適合設定時做一次。
   - **從頭到尾走一遍**(全新的 agent 只靠 MCP 工具,提完在確認畫面接受,再重跑 check;2 個沒測過的網頁,同一份語料):
     Node.js 首頁配對正確 132 → 188(共 188 個),BBC 手機版只收高信心的 256 → 332(共 337 個)。134 筆提議全對,沒有多出落差。
     這兩頁設計圖層的框跟網頁完全一樣,真實設計稿不會這麼好認。用自己寫的用戶端走 stdio,沒有在現成的 agent 軟體裡試過。
   - 框與框裡的文字可以提同一個元素;頁面那棵樹標出元素已經配給哪個圖層;等人確認的提議在設計樹標成 `proposed=E12`,
     換一個 agent 來不用重做;請人確認的指令帶完整的設定檔路徑。
+  - **兩棵樹預設只列還沒配到的部分**:裡面全配好的圖層、不可能是答案的頁面元素收起來,行尾標 `(+12)`;`full: true` 列出全部。
+    評估語料 22 頁(模擬 Figma 命名)合計少 47%,2,616 個可以提的正確元素全部還看得到。BBC 手機版再跑一次,AI 用掉的 token 約 15 萬 → 13 萬
+    (前一次它自己跳過了大半棵頁面樹),提議仍然全對;沒測過的 Hacker News 只收高信心的,配對正確 262 → 353(共 356 個),93 筆提議全對。
   - 接受之後配上的節點變多,會比到以前沒比的東西,可能出現新的落差。
   *New and experimental: an AI agent can propose matches over `parity mcp` (`parity_match_context`, `parity_suggest_matches`). Proposals wait in
   `.parity/suggestions.json` and change nothing until a person accepts them in `parity map`; only then are they written to the map file.

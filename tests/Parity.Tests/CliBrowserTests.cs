@@ -1107,6 +1107,47 @@ public class CliBrowserTests
             n.GetProperty("designId").GetString() == "1:8" && n.GetProperty("matchedBy").GetString() == "explicit");
     }
 
+    [Fact]
+    public async Task Match_context_leaves_out_what_cannot_be_a_match_but_never_a_candidate()
+    {
+        // 配好的導覽列收成一行;按鈕元素已經配給了字,裡面的圖示沒配到,仍然要看得到
+        using var dir = new TempDir();
+        BoxProject(dir);
+        dir.Write("page.html", Page(
+            "<nav id=\"menu\"><a>One</a><a>Two</a></nav><div id=\"bar\"><button class=\"go\">Go<i class=\"arrow\"></i></button><b class=\"huge\"></b></div>",
+            " body { margin: 0 } nav { height: 40px } .arrow { display: inline-block; width: 12px; height: 12px } .huge { display: block; width: 700px; height: 400px }"));
+        dir.Write("design.json", """
+            { "id": "/", "name": "/", "type": "frame", "box": { "x": 0, "y": 0, "width": 800, "height": 600 }, "children": [
+                { "id": "1:1", "name": "menu", "type": "frame", "box": { "x": 0, "y": 0, "width": 800, "height": 40 }, "children": [
+                  { "id": "1:2", "name": "t1", "type": "text", "characters": "One", "box": { "x": 0, "y": 0, "width": 30, "height": 18 } },
+                  { "id": "1:3", "name": "t2", "type": "text", "characters": "Two", "box": { "x": 30, "y": 0, "width": 30, "height": 18 } } ] },
+                { "id": "2:1", "name": "bar", "type": "frame", "box": { "x": 0, "y": 40, "width": 800, "height": 422 }, "children": [
+                  { "id": "2:2", "name": "t3", "type": "text", "characters": "Go", "box": { "x": 6, "y": 42, "width": 18, "height": 18 } },
+                  { "id": "2:3", "name": "Vector", "type": "frame", "box": { "x": 24, "y": 44, "width": 12, "height": 12 } } ] } ] }
+            """);
+        var tools = new Parity.Cli.McpTools(null, dir.Path);
+        async Task<string[]> Tree(string arguments)
+        {
+            var result = await tools.CallAsync("parity_match_context", System.Text.Json.Nodes.JsonNode.Parse(arguments)!.AsObject(), CancellationToken.None);
+            var content = result["structuredContent"]!;
+            return ((string?)content["error"] ?? (string)content["tree"]!).Split('\n');
+        }
+
+        var design = await Tree("{}");
+        if (design[0].Contains("install-browser")) { Console.WriteLine(Skipped); return; }
+        Assert.Equal(5, design.Length);
+        Assert.EndsWith("(+2)", design[1]); // 導覽列
+        Assert.EndsWith("UNMATCHED", design[4]);
+        Assert.Equal(7, (await Tree("""{"full":true}""")).Length);
+
+        var page = await Tree("""{"part":"page"}""");
+        Assert.Matches(@"<nav.* =1:1 \(\+2\)$", page.Single(l => l.Contains("<nav")));
+        Assert.Contains(page, l => l.Contains("\"arrow\""));
+        Assert.DoesNotContain(page, l => l.Contains("\"huge\"")); // 大小差太多,不可能是那個圖示
+        Assert.EndsWith("(+1)", page.Single(l => l.Contains(" =2:1")));
+        Assert.Contains(await Tree("""{"part":"page","full":true}"""), l => l.Contains("\"huge\""));
+    }
+
     private static async Task<HttpResponseMessage> PostMapAsync(
         HttpClient http, string baseUrl, string? origin, string layer = "", string selector = "")
     {
