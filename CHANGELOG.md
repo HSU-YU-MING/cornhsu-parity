@@ -6,9 +6,9 @@
 
 **升級必做 (upgrade required):用 `--baseline` 的專案,升級後先跑一次 `parity check`,看結果再合併。** 重複的文字現在看它在哪一區,圖片與圖示也開始配對,
 以前列在未配對的節點有些會配上並開始比屬性,真的不一樣就會報,基準裡沒有的會算成「新增」。`itemSpacing` 的量法也改了,以前的假落差會消失、
-少數以前沒報的間距會開始報。設計稿是直角、頁面做成圓角,現在也會報。設定檔沒動,六個凍結面只有加法。
+少數以前沒報的間距會開始報。設計稿是直角、頁面做成圓角,現在也會報。手動指定的框,裡面的文字現在也會配上並比對。設定檔沒動,六個凍結面只有加法。
 *Projects using `--baseline`: run `parity check` once after upgrading. Repeated texts are now resolved by region, and pictures and icons are matched
-too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new. `itemSpacing` is measured differently too, and square corners that the page rounds are now reported.*
+too, so some nodes that used to be unmatched are compared for the first time; real differences on them show up as new. `itemSpacing` is measured differently too, and square corners that the page rounds are now reported. Text inside a frame you mapped by hand is now matched and compared too.*
 
 - **新增:同一段文字頁面上有好幾個時,看它在哪一區**(配對規則演進,minor;`matchedBy` 仍是 `auto-text`,沒有新值)。
   三張卡片各有一個「了解更多」,以前只能靠圖層名分辨,分不出來就列 `ambiguous-or-missing-text`。現在卡片配好了,就留下在那張卡片裡面的那一個,
@@ -64,6 +64,10 @@ too, so some nodes that used to be unmatched are compared for the first time; re
   *The same first-come-first-served problem is fixed for layer names: when several layers share a name and the page has fewer matching elements,
   Parity needs evidence (the same matched region, or matched content inside) before pairing, otherwise the layers are listed as `ambiguous-name`.*
 
+- **修正:手動把框指到一個元素,框裡的文字就被擠成未配對**(配對規則演進,minor)。複製按鈕在設計稿是一個框(圖示加文字),頁面上只有一個 `<button>`:
+  用 map 檔或 `data-parity` 把框指過去,元素就被框拿走,文字沒有元素可配。現在元素寫的就是框裡那段字時,兩個共用它;框裡有兩段一樣的字就不猜。
+  *Mapping a frame by hand no longer pushes out the text inside it: both share the element when it holds that text.*
+
 - **新增:嚴格模式 `gate.strict`**(設定檔的加法,預設 `false`;minor)。打開後三種錯誤都擋:文字寫錯、設計稿的文字整頁找不到、頁面多出設計稿沒有的元素。
   前兩種以前要分開設 `compare.text` 與 `gate.failOnUnmatched`,第三種以前只能列出、不能擋。
   - **`--baseline` 時只擋新出現的**:文字不見與多出來的元素存進基準(借用原本的落差表,schema 沒動),基準裡有的不擋。插進一個元素讓後面的
@@ -100,6 +104,11 @@ too, so some nodes that used to be unmatched are compared for the first time; re
   - **實測**(盲測,agent 看不到答案):3 個非作者網頁(設計檔由網頁反向產生、圖層名換成 Figma 預設命名)上,只收高信心的提議,配對正確 55.6% → 85.6%,
     配錯 3 → 21 個。高信心的 244 個對 233 個,錯的全是差一層外框;中低信心的 130 個只對 27 個,所以整批接受只有高信心的。
     樣本很小,而且不是人畫的設計稿。一頁大約用掉 7 萬個 token,適合設定時做一次。
+  - **從頭到尾走一遍**(全新的 agent 只靠 MCP 工具,提完在確認畫面接受,再重跑 check;2 個沒測過的網頁,同一份語料):
+    Node.js 首頁配對正確 132 → 188(共 188 個),BBC 手機版只收高信心的 256 → 332(共 337 個)。134 筆提議全對,沒有多出落差。
+    這兩頁設計圖層的框跟網頁完全一樣,真實設計稿不會這麼好認。用自己寫的用戶端走 stdio,沒有在現成的 agent 軟體裡試過。
+  - 框與框裡的文字可以提同一個元素;頁面那棵樹標出元素已經配給哪個圖層;等人確認的提議在設計樹標成 `proposed=E12`,
+    換一個 agent 來不用重做;請人確認的指令帶完整的設定檔路徑。
   - 接受之後配上的節點變多,會比到以前沒比的東西,可能出現新的落差。
   *New and experimental: an AI agent can propose matches over `parity mcp` (`parity_match_context`, `parity_suggest_matches`). Proposals wait in
   `.parity/suggestions.json` and change nothing until a person accepts them in `parity map`; only then are they written to the map file.

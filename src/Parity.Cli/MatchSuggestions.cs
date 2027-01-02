@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Parity.Engine;
+using Parity.Engine.Comparison;
+using Parity.Engine.DesignSources;
 using Parity.Engine.ImplementationSources;
 
 namespace Parity.Cli;
@@ -43,15 +46,28 @@ internal static class MatchSuggestions
         File.WriteAllText(path, JsonSerializer.Serialize(new Document(1, kept), new JsonSerializerOptions(McpTools.Json) { WriteIndented = true }));
     }
 
+    /// <summary>
+    /// 這個元素已經配給別的圖層、不能再配給 <paramref name="layer"/> 時,回傳那個圖層的 id;可以配就是 null。
+    /// 框裡的字自動配到這個元素不算:框與字共用一個元素,接受之後兩個都配得上(<see cref="Matcher.SharedText"/>)。
+    /// 字是手動指定的就不行——一個元素在 map 檔只認得一個圖層,會把字擠掉。
+    /// </summary>
+    public static string? HeldBy(FidelityReport report, DesignNode layer, RenderedNode element)
+    {
+        var text = Matcher.SharedText(layer, element)?.Id;
+        return report.Nodes.FirstOrDefault(n => n.Selector == element.Selector && (n.DesignId != text || n.MatchedBy == "explicit"))?.DesignId;
+    }
+
     /// <summary>還用得上的提議:圖層仍未配對,元素還在頁面上、而且沒有配給別的圖層。附元素的框,讓 UI 畫得出來。</summary>
     public static List<(MatchSuggestion Suggestion, RenderedNode Element)> Pending(IEnumerable<MatchSuggestion> suggestions, TargetScan scan)
     {
         var unmatched = scan.Result.Report.Unmatched.Select(u => u.DesignId).ToHashSet(StringComparer.Ordinal);
-        var taken = scan.Result.Report.Nodes.Select(n => n.Selector).ToHashSet(StringComparer.Ordinal);
+        var layers = new Dictionary<string, DesignNode>(StringComparer.Ordinal);
+        foreach (var d in scan.Result.DesignTree.DescendantsAndSelf()) layers.TryAdd(d.Id, d);
         var elements = new Dictionary<string, RenderedNode>(StringComparer.Ordinal);
         foreach (var r in scan.Result.RenderedTree.DescendantsAndSelf()) elements.TryAdd(r.Selector, r);
         return suggestions
-            .Where(s => unmatched.Contains(s.DesignId) && !taken.Contains(s.Selector) && elements.ContainsKey(s.Selector))
+            .Where(s => unmatched.Contains(s.DesignId) && elements.TryGetValue(s.Selector, out var element)
+                && layers.TryGetValue(s.DesignId, out var layer) && HeldBy(scan.Result.Report, layer, element) is null)
             .Select(s => (s, elements[s.Selector]))
             .ToList();
     }

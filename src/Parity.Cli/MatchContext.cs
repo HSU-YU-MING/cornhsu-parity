@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json;
+using Parity.Engine;
 using Parity.Engine.DesignSources;
 using Parity.Engine.ImplementationSources;
 using Parity.Engine.Model;
@@ -15,7 +16,9 @@ internal sealed class MatchContext
     private const int MaxText = 80;
 
     public string Route { get; }
-    public IReadOnlyList<string> DesignLines { get; }
+    private readonly List<(string Line, string Id)> _designLines = [];
+    private readonly Dictionary<string, string> _numbers = new(StringComparer.Ordinal); // selector → 元素編號
+
     public IReadOnlyList<string> PageLines { get; }
     public IReadOnlyDictionary<string, DesignNode> Layers { get; }
     public IReadOnlyDictionary<string, RenderedNode> Elements { get; }
@@ -23,14 +26,16 @@ internal sealed class MatchContext
     /// <summary>工具已經配好的:設計 id → 頁面元素編號。</summary>
     public IReadOnlyDictionary<string, string> Matched { get; }
 
+    public FidelityReport Report { get; }
+
     /// <summary>報告裡的未配對清單(不含根節點、也不含工具本來就不配的)。</summary>
     public IReadOnlySet<string> Unmatched { get; }
 
     public MatchContext(TargetScan scan)
     {
         Route = scan.Target.Route;
-        var report = scan.Result.Report;
-        var numbers = new Dictionary<string, string>(StringComparer.Ordinal);
+        var report = Report = scan.Result.Report;
+        var numbers = _numbers;
         var elements = new Dictionary<string, RenderedNode>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in scan.Result.RenderedTree.DescendantsAndSelf())
             if (numbers.TryAdd(r.Selector, $"E{numbers.Count + 1}"))
@@ -46,26 +51,39 @@ internal sealed class MatchContext
             if (numbers.TryGetValue(n.Selector, out var e)) matched.TryAdd(n.DesignId, e);
         Matched = matched;
 
-        var design = new List<string>();
         void Design(DesignNode n, int depth)
         {
             var state = matched.TryGetValue(n.Id, out var e) ? $"={e}" : Unmatched.Contains(n.Id) ? "UNMATCHED" : "-";
-            design.Add($"{Indent(depth)}[{n.Id}] {n.Type} {Quote(n.Name)}{Text(n.Characters)} {Describe(n.Box)} {state}");
+            _designLines.Add(($"{Indent(depth)}[{n.Id}] {n.Type} {Quote(n.Name)}{Text(n.Characters)} {Describe(n.Box)} {state}", n.Id));
             foreach (var c in n.Children) Design(c, depth + 1);
         }
         Design(scan.Result.DesignTree, 0);
-        DesignLines = design;
 
+        var holders = matched.ToLookup(m => m.Value, m => m.Key, StringComparer.Ordinal);
         var page = new List<string>();
         void Page(RenderedNode n, int depth)
         {
             var attributes = (string.IsNullOrWhiteSpace(n.Classes) ? "" : $" class={Quote(n.Classes)}")
                 + (string.IsNullOrWhiteSpace(n.AriaLabel) ? "" : $" aria-label={Quote(n.AriaLabel)}");
-            page.Add($"{Indent(depth)}{numbers[n.Selector]} <{n.Tag}{attributes}>{Text(n.Text)} {Describe(n.Box)}");
+            page.Add($"{Indent(depth)}{numbers[n.Selector]} <{n.Tag}{attributes}>{Text(n.Text)} {Describe(n.Box)}"
+                + (holders[numbers[n.Selector]].ToList() is { Count: > 0 } held ? $" ={string.Join(",", held)}" : ""));
             foreach (var c in n.Children ?? []) Page(c, depth + 1);
         }
         Page(scan.Result.RenderedTree, 0);
         PageLines = page;
+    }
+
+    /// <summary>設計樹;已經提過、等人確認的圖層在行尾標出提的是哪個元素,換一個 agent 來才不會整份重做。</summary>
+    public List<string> DesignLines(IReadOnlyDictionary<string, string> waiting)
+        => _designLines.Select(l => waiting.TryGetValue(l.Id, out var e) ? $"{l.Line} proposed={e}" : l.Line).ToList();
+
+    /// <summary>等人確認的提議裡還對得上這次掃描的:圖層 id → 元素編號。</summary>
+    public Dictionary<string, string> Waiting(IEnumerable<MatchSuggestion> suggestions)
+    {
+        var waiting = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var s in suggestions)
+            if (Unmatched.Contains(s.DesignId) && _numbers.TryGetValue(s.Selector, out var e)) waiting[s.DesignId] = e;
+        return waiting;
     }
 
     private static string Indent(int depth) => new(' ', depth);

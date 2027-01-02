@@ -52,6 +52,25 @@ public static class Matcher
         static bool IsIdKey(string key) => key.StartsWith(IdKeyPrefix, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// 框與框裡的一段字可以共用一個元素:元素寫的就是那段字。回傳那段字的節點;框裡有兩段一樣的字(不知道是哪一段)或沒有就是 null。
+    /// 字被行內元素拆開的(<c>請先&lt;b&gt;登入&lt;/b&gt;</c>)也算,但裡面還有一層寫著同一段字時,字屬於裡面那層。
+    /// </summary>
+    public static DesignNode? SharedText(DesignNode frame, RenderedNode element)
+    {
+        if (frame.Type == DesignNodeType.Text) return null;
+        var own = TextFingerprint(element.Text ?? "");
+        var whole = element.TextIsInline && element.TextContent is { } all && all.Length < DiffEngine.TextContentLimit ? TextFingerprint(all) : "";
+        if (whole.Length > 0 && element.DescendantsAndSelf().Skip(1).Any(r => Same(r.TextContent ?? r.Text, whole))) whole = "";
+
+        var texts = frame.DescendantsAndSelf().Skip(1)
+            .Where(d => !string.IsNullOrWhiteSpace(d.Characters) && (Same(d.Characters, own) || Same(d.Characters, whole))).ToList();
+        return texts.Count == 1 ? texts[0] : null;
+
+        static bool Same(string? text, string fingerprint)
+            => fingerprint.Length > 0 && TextFingerprint(text ?? "").Equals(fingerprint, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static MatchResult Match(DesignNode designRoot, RenderedNode renderedRoot)
     {
         // 設計端為錨:報告長度 = 設計節點數,有界又有意義(不反向掃整頁;
@@ -93,6 +112,12 @@ public static class Matcher
             else
                 remaining.Add(d);
         }
+
+        // 框手動指到的元素,自己就寫著框裡的那段字(一個 <button> 對一個框加一段字):字也配給它,跟第 3.5 關的共用同一回事。
+        // 不先配的話元素已經被框拿走,字就變成未配對
+        foreach (var (frame, element, _) in pairs.Where(p => p.MatchedBy == "explicit").ToList())
+            if (SharedText(frame, element) is { } inner && remaining.Remove(inner))
+                Pair(inner, element, "auto-text");
 
         // 整頁文字(擷取端有提供才有;假來源、舊測試是 null → 下面的原因完全照舊)。
         // byText 只收元素自己的文字(Hello <b>world</b> 會被拆開),不能拿它判斷「找不到」;

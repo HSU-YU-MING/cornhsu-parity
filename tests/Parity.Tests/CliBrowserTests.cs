@@ -1010,14 +1010,17 @@ public class CliBrowserTests
         // 兩個圖層同名(promo),只有用 id 當鍵才分得開
         using var dir = new TempDir();
         var config = BoxProject(dir);
-        dir.Write("page.html", Page("<div id=\"box\"></div><aside class=\"x9\"></aside><aside class=\"x8\"></aside>",
+        dir.Write("page.html", Page("<div id=\"box\"></div><aside class=\"x9\"></aside><aside class=\"x8\"></aside><button class=\"x7\">Copy</button>",
             BoxCss + " aside { width: 120px; height: 30px; }"));
         dir.Write("design.json", """
             { "id": "/", "name": "/", "type": "frame", "box": { "x": 0, "y": 0, "width": 800, "height": 600 },
               "children": [
                 { "id": "#box", "name": "zz", "type": "frame", "box": { "x": 0, "y": 0, "width": 200, "height": 100 } },
                 { "id": "1:8", "name": "promo", "type": "frame", "box": { "x": 0, "y": 100, "width": 120, "height": 30 } },
-                { "id": "1:9", "name": "promo", "type": "frame", "box": { "x": 0, "y": 130, "width": 120, "height": 30 } } ] }
+                { "id": "1:9", "name": "promo", "type": "frame", "box": { "x": 0, "y": 130, "width": 120, "height": 30 } },
+                { "id": "2:1", "name": "Frame 4", "type": "frame", "box": { "x": 0, "y": 160, "width": 60, "height": 22 }, "children": [
+                  { "id": "2:2", "name": "image 1", "type": "shape", "box": { "x": 2, "y": 164, "width": 8, "height": 8 } },
+                  { "id": "2:3", "name": "Copy", "type": "text", "characters": "Copy", "box": { "x": 12, "y": 162, "width": 30, "height": 16 } } ] } ] }
             """);
         var tools = new Parity.Cli.McpTools(null, dir.Path);
         async Task<JsonElement> Call(string tool, string arguments)
@@ -1033,31 +1036,41 @@ public class CliBrowserTests
             Assert.Fail(error.GetString());
         }
         var layers = design.GetProperty("tree").GetString()!.Split('\n');
-        Assert.Equal(4, layers.Length);
+        Assert.Equal(7, layers.Length);
         Assert.Matches(@"^ \[#box\] .* =E\d+$", layers[1]);
         Assert.EndsWith("UNMATCHED", layers[2]);
 
         var page = (await Call("parity_match_context", """{"part":"page"}""")).GetProperty("tree").GetString()!.Split('\n');
         string Element(string marker) => page.Single(l => l.Contains(marker)).Trim().Split(' ')[0];
+        var copy = Element("\"x7\"");
+        Assert.EndsWith("=#box", page.Single(l => l.Contains($" {layers[1].Split('=')[^1]} ")));
+        Assert.EndsWith("=2:3", page.Single(l => l.Contains("\"x7\""))); // 字已經配上,看得出這個元素有人用了
         var (x9, x8, box) = (Element("\"x9\""), Element("\"x8\""), layers[1].Split('=')[^1]);
 
         var answer = await Call("parity_suggest_matches", $$"""
             { "matches": [
                 { "layer": "1:8", "element": "{{x9}}", "confidence": "high", "why": "first promo" },
                 { "layer": "1:9", "element": "{{x8}}", "confidence": "medium" },
+                { "layer": "2:1", "element": "{{copy}}", "confidence": "high" },
                 { "layer": "1:9", "element": "{{box}}", "confidence": "low" },
                 { "layer": "1:9", "element": "E999", "confidence": "low" },
                 { "layer": "#box", "element": "{{x8}}", "confidence": "low" } ] }
             """);
-        Assert.Equal(2, answer.GetProperty("saved").GetInt32());
+        Assert.Equal(3, answer.GetProperty("saved").GetInt32()); // 框與框裡的字共用一個元素,不算被佔走
         Assert.Equal(["this element is already matched to layer #box", "no such page element", "this layer is already matched"],
             answer.GetProperty("rejected").EnumerateArray().Select(r => r.GetProperty("reason").GetString()));
-        Assert.Contains("parity map", answer.GetProperty("next").GetString());
+        Assert.Contains($"parity map --config \"{config}\"", answer.GetProperty("next").GetString());
+
+        // 提過的看得到:換一個 agent 來不會整份重做
+        var again = await Call("parity_match_context", "{}");
+        Assert.Equal(3, again.GetProperty("waitingForReview").GetInt32());
+        Assert.EndsWith($"UNMATCHED proposed={x9}", again.GetProperty("tree").GetString()!.Split('\n')[2]);
+        Assert.Contains("3 proposed match(es) are waiting", (await Call("parity_list_targets", "{}")).GetProperty("next").GetString());
 
         // 人還沒接受:check 的結果跟沒有提議一樣
         await Cli.RunAsync("check", "--config", config);
         using (var report = JsonDocument.Parse(File.ReadAllText(dir.File(".parity", "report.json"))))
-            Assert.Equal(2, report.RootElement.GetProperty("reports")[0].GetProperty("unmatched").GetArrayLength());
+            Assert.Equal(4, report.RootElement.GetProperty("reports")[0].GetProperty("unmatched").GetArrayLength());
         Assert.False(File.Exists(dir.File("parity.map.json")));
 
         var port = FreeLoopbackPort();
@@ -1077,19 +1090,19 @@ public class CliBrowserTests
         }
 
         var waiting = (await TargetAsync()).GetProperty("suggestions").EnumerateArray().ToList();
-        Assert.Equal(["1:8", "1:9"], waiting.Select(s => s.GetProperty("designId").GetString()));
+        Assert.Equal(["1:8", "1:9", "2:1"], waiting.Select(s => s.GetProperty("designId").GetString()));
         Assert.Equal(("first promo", 120d), (waiting[0].GetProperty("why").GetString(), waiting[0].GetProperty("box").GetProperty("width").GetDouble()));
 
         Assert.Equal(HttpStatusCode.Forbidden, (await Resolve("""{"route":"/","accept":["1:8"]}""", "https://evil.example")).StatusCode);
         Assert.Equal(HttpStatusCode.BadRequest, (await Resolve("""{"route":"/nope","accept":["1:8"]}""")).StatusCode);
         Assert.False(File.Exists(dir.File("parity.map.json")));
 
-        Assert.Equal(HttpStatusCode.OK, (await Resolve("""{"route":"/","accept":["1:8","not-suggested"],"reject":["1:9"]}""")).StatusCode);
+        Assert.Equal(HttpStatusCode.OK, (await Resolve("""{"route":"/","accept":["1:8","2:1","not-suggested"],"reject":["1:9"]}""")).StatusCode);
         using (var map = JsonDocument.Parse(File.ReadAllText(dir.File("parity.map.json"))))
-            Assert.Equal("id:1:8", Assert.Single(map.RootElement.EnumerateObject()).Name); // 同名圖層:鍵是 id
+            Assert.Equal(["id:1:8", "Frame 4"], map.RootElement.EnumerateObject().Select(p => p.Name)); // 同名圖層:鍵是 id
         var after = await TargetAsync();
         Assert.Empty(after.GetProperty("suggestions").EnumerateArray());
-        Assert.Equal("1:9", Assert.Single(after.GetProperty("unmatched").EnumerateArray()).GetProperty("designId").GetString());
+        Assert.Equal(["1:9", "2:2"], after.GetProperty("unmatched").EnumerateArray().Select(u => u.GetProperty("designId").GetString()).Order());
         Assert.Contains(after.GetProperty("nodes").EnumerateArray(), n =>
             n.GetProperty("designId").GetString() == "1:8" && n.GetProperty("matchedBy").GetString() == "explicit");
     }
