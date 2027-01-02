@@ -969,6 +969,97 @@ public class CliBrowserTests
         Assert.Equal("data: reload", line);
     }
 
+    [Fact]
+    public async Task Agent_suggestions_change_nothing_until_a_person_accepts_them()
+    {
+        // 整條路:agent 讀兩棵樹 → 提對應 → check 不受影響 → 人在 UI 接受 → 寫進 map 檔、配上。
+        // 兩個圖層同名(promo),只有用 id 當鍵才分得開
+        using var dir = new TempDir();
+        var config = BoxProject(dir);
+        dir.Write("page.html", Page("<div id=\"box\"></div><aside class=\"x9\"></aside><aside class=\"x8\"></aside>",
+            BoxCss + " aside { width: 120px; height: 30px; }"));
+        dir.Write("design.json", """
+            { "id": "/", "name": "/", "type": "frame", "box": { "x": 0, "y": 0, "width": 800, "height": 600 },
+              "children": [
+                { "id": "#box", "name": "zz", "type": "frame", "box": { "x": 0, "y": 0, "width": 200, "height": 100 } },
+                { "id": "1:8", "name": "promo", "type": "frame", "box": { "x": 0, "y": 100, "width": 120, "height": 30 } },
+                { "id": "1:9", "name": "promo", "type": "frame", "box": { "x": 0, "y": 130, "width": 120, "height": 30 } } ] }
+            """);
+        var tools = new Parity.Cli.McpTools(null, dir.Path);
+        async Task<JsonElement> Call(string tool, string arguments)
+        {
+            var result = await tools.CallAsync(tool, System.Text.Json.Nodes.JsonNode.Parse(arguments)!.AsObject(), CancellationToken.None);
+            return JsonDocument.Parse(result["structuredContent"]!.ToJsonString()).RootElement.Clone();
+        }
+
+        var design = await Call("parity_match_context", "{}");
+        if (design.TryGetProperty("error", out var error))
+        {
+            if (error.GetString()!.Contains("install-browser")) { Console.WriteLine(Skipped); return; }
+            Assert.Fail(error.GetString());
+        }
+        var layers = design.GetProperty("tree").GetString()!.Split('\n');
+        Assert.Equal(4, layers.Length);
+        Assert.Matches(@"^ \[#box\] .* =E\d+$", layers[1]);
+        Assert.EndsWith("UNMATCHED", layers[2]);
+
+        var page = (await Call("parity_match_context", """{"part":"page"}""")).GetProperty("tree").GetString()!.Split('\n');
+        string Element(string marker) => page.Single(l => l.Contains(marker)).Trim().Split(' ')[0];
+        var (x9, x8, box) = (Element("\"x9\""), Element("\"x8\""), layers[1].Split('=')[^1]);
+
+        var answer = await Call("parity_suggest_matches", $$"""
+            { "matches": [
+                { "layer": "1:8", "element": "{{x9}}", "confidence": "high", "why": "first promo" },
+                { "layer": "1:9", "element": "{{x8}}", "confidence": "medium" },
+                { "layer": "1:9", "element": "{{box}}", "confidence": "low" },
+                { "layer": "1:9", "element": "E999", "confidence": "low" },
+                { "layer": "#box", "element": "{{x8}}", "confidence": "low" } ] }
+            """);
+        Assert.Equal(2, answer.GetProperty("saved").GetInt32());
+        Assert.Equal(["this element is already matched to layer #box", "no such page element", "this layer is already matched"],
+            answer.GetProperty("rejected").EnumerateArray().Select(r => r.GetProperty("reason").GetString()));
+        Assert.Contains("parity map", answer.GetProperty("next").GetString());
+
+        // 人還沒接受:check 的結果跟沒有提議一樣
+        await Cli.RunAsync("check", "--config", config);
+        using (var report = JsonDocument.Parse(File.ReadAllText(dir.File(".parity", "report.json"))))
+            Assert.Equal(2, report.RootElement.GetProperty("reports")[0].GetProperty("unmatched").GetArrayLength());
+        Assert.False(File.Exists(dir.File("parity.map.json")));
+
+        var port = FreeLoopbackPort();
+        using var serve = ServeProcess.Start(config, port);
+        Assert.True(await serve.WaitUntilListeningAsync(TimeSpan.FromSeconds(120)), serve.Stdout + serve.Stderr);
+        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(60) };
+        async Task<JsonElement> TargetAsync()
+        {
+            using var doc = JsonDocument.Parse(await http.GetStringAsync($"http://127.0.0.1:{port}/api/state"));
+            return doc.RootElement.GetProperty("targets")[0].Clone();
+        }
+        Task<HttpResponseMessage> Resolve(string body, string? origin = null)
+        {
+            var req = new HttpRequestMessage(HttpMethod.Post, $"http://127.0.0.1:{port}/api/suggestions") { Content = new StringContent(body, Encoding.UTF8, "application/json") };
+            if (origin is not null) req.Headers.Add("Origin", origin);
+            return http.SendAsync(req);
+        }
+
+        var waiting = (await TargetAsync()).GetProperty("suggestions").EnumerateArray().ToList();
+        Assert.Equal(["1:8", "1:9"], waiting.Select(s => s.GetProperty("designId").GetString()));
+        Assert.Equal(("first promo", 120d), (waiting[0].GetProperty("why").GetString(), waiting[0].GetProperty("box").GetProperty("width").GetDouble()));
+
+        Assert.Equal(HttpStatusCode.Forbidden, (await Resolve("""{"route":"/","accept":["1:8"]}""", "https://evil.example")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await Resolve("""{"route":"/nope","accept":["1:8"]}""")).StatusCode);
+        Assert.False(File.Exists(dir.File("parity.map.json")));
+
+        Assert.Equal(HttpStatusCode.OK, (await Resolve("""{"route":"/","accept":["1:8","not-suggested"],"reject":["1:9"]}""")).StatusCode);
+        using (var map = JsonDocument.Parse(File.ReadAllText(dir.File("parity.map.json"))))
+            Assert.Equal("id:1:8", Assert.Single(map.RootElement.EnumerateObject()).Name); // 同名圖層:鍵是 id
+        var after = await TargetAsync();
+        Assert.Empty(after.GetProperty("suggestions").EnumerateArray());
+        Assert.Equal("1:9", Assert.Single(after.GetProperty("unmatched").EnumerateArray()).GetProperty("designId").GetString());
+        Assert.Contains(after.GetProperty("nodes").EnumerateArray(), n =>
+            n.GetProperty("designId").GetString() == "1:8" && n.GetProperty("matchedBy").GetString() == "explicit");
+    }
+
     private static async Task<HttpResponseMessage> PostMapAsync(
         HttpClient http, string baseUrl, string? origin, string layer = "", string selector = "")
     {

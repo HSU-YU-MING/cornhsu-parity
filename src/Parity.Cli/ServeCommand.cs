@@ -98,15 +98,25 @@ internal static class ServeCommand
             figmaFileKey = session.Config.FigmaLinkFileKey, // 只有設計來源真的是 Figma 才給(UI 拿它組連結)
             failOn = session.Config.Gate.FailOn,
             watch,
-            targets = state.Scans.Select((s, i) => new
+            targets = state.Scans.Zip(PendingSuggestions(session, state), (s, suggestions) => (s, suggestions)).Select((t, i) => (t.s, t.suggestions, i)).Select(t => new
             {
-                route = s.Target.Route,
-                url = s.Result.Report.Url,
-                summary = s.Result.Report.Summary,
-                nodes = s.Result.Report.Nodes,
-                unmatched = s.Result.Report.Unmatched,
-                origin = new { x = s.Result.RenderedOrigin.X, y = s.Result.RenderedOrigin.Y },
-                screenshot = s.Screenshot is null ? null : $"/api/screenshot/{i}",
+                route = t.s.Target.Route,
+                url = t.s.Result.Report.Url,
+                summary = t.s.Result.Report.Summary,
+                nodes = t.s.Result.Report.Nodes,
+                unmatched = t.s.Result.Report.Unmatched,
+                // agent 提的對應,等人按接受(MatchSuggestions);box 是那個元素的框,UI 拿來畫
+                suggestions = t.suggestions.Select(x => new
+                {
+                    x.Suggestion.DesignId,
+                    x.Suggestion.Layer,
+                    x.Suggestion.Selector,
+                    x.Suggestion.Confidence,
+                    x.Suggestion.Why,
+                    x.Element.Box,
+                }),
+                origin = new { x = t.s.Result.RenderedOrigin.X, y = t.s.Result.RenderedOrigin.Y },
+                screenshot = t.s.Screenshot is null ? null : $"/api/screenshot/{t.i}",
             }),
         }, JsonOptions));
 
@@ -137,10 +147,34 @@ internal static class ServeCommand
         {
             if (string.IsNullOrWhiteSpace(req.Layer) || string.IsNullOrWhiteSpace(req.Selector))
                 return Results.BadRequest(new { error = "both `layer` and `selector` are required" });
-            session.SaveMapping(req.Layer, req.Selector);
+            session.SaveMapping(req.DesignId is { Length: > 0 } id ? ScanSession.MapKeyFor(state.Scans, id, req.Layer) : req.Layer, req.Selector);
             await state.RescanAsync();
             Console.WriteLine($"mapped \x1b[1m{req.Layer}\x1b[0m → {req.Selector}; {state.StatusLine()}");
             return Results.Json(new { ok = true }, JsonOptions);
+        });
+
+        // 接受或退回 agent 提的對應。只認得檔案裡等著的那幾筆,selector 用檔案裡的,不收畫面送來的;
+        // 接受的一次寫進 map 檔、只重掃一次
+        app.MapPost("/api/suggestions", async (SuggestionRequest req) =>
+        {
+            var index = state.Scans.FindIndex(s => s.Target.Route == req.Route);
+            if (index < 0) return Results.BadRequest(new { error = "unknown route" });
+            var accept = (req.Accept ?? []).ToHashSet(StringComparer.Ordinal);
+            var done = accept.Concat(req.Reject ?? []).ToHashSet(StringComparer.Ordinal);
+            var accepted = PendingSuggestions(session, state)[index].Select(x => x.Suggestion).Where(s => accept.Contains(s.DesignId)).ToList();
+            if (accepted.Count > 0)
+                session.SaveMappings(accepted.Select(s => (ScanSession.MapKeyFor(state.Scans, s.DesignId, s.Layer), s.Selector)));
+
+            var all = MatchSuggestions.Load(session.Config);
+            if (all.TryGetValue(req.Route, out var list)) list.RemoveAll(s => done.Contains(s.DesignId));
+            MatchSuggestions.Save(session.Config, all);
+
+            if (accepted.Count > 0)
+            {
+                await state.RescanAsync();
+                Console.WriteLine($"accepted {accepted.Count} suggested mapping(s); {state.StatusLine()}");
+            }
+            return Results.Json(new { accepted = accepted.Count }, JsonOptions);
         });
 
         // SSE:掃描完成推 "reload",UI 重抓 /api/state
@@ -176,6 +210,8 @@ internal static class ServeCommand
             // 埠被占用之類的啟動錯誤也因此在印網址之前就丟出來
             await app.StartAsync();
             Console.WriteLine($"\nreport UI: \x1b[1m{url}\x1b[0m{(watch ? " (watch mode)" : "")}");
+            if (PendingSuggestions(session, state).Sum(p => p.Count) is > 0 and var waiting)
+                Console.WriteLine($"{waiting} suggested mapping(s) are waiting for your review in Map mode.");
             Console.WriteLine("Ctrl+C to stop.");
 
             if (mapMode || opts.ContainsKey("--open"))
@@ -258,7 +294,16 @@ internal static class ServeCommand
         }
     }
 
-    private sealed record MapRequest(string Layer, string Selector);
+    private sealed record MapRequest(string Layer, string Selector, string? DesignId = null);
+
+    private sealed record SuggestionRequest(string Route, string[]? Accept = null, string[]? Reject = null);
+
+    /// <summary>每個 target 還等著確認的提議(順序跟掃描結果相同)。每次重讀檔案:agent 可能剛提了新的。</summary>
+    private static List<List<(MatchSuggestion Suggestion, Parity.Engine.ImplementationSources.RenderedNode Element)>> PendingSuggestions(ScanSession session, ServeState state)
+    {
+        var all = MatchSuggestions.Load(session.Config);
+        return state.Scans.Select(s => MatchSuggestions.Pending(all.GetValueOrDefault(s.Target.Route) ?? [], s)).ToList();
+    }
 
     /// <summary>serve 的可變狀態:最新掃描結果 + SSE 訂閱者。</summary>
     private sealed class ServeState(ScanSession session)

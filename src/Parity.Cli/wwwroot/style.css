@@ -221,6 +221,34 @@ aside {
   border: 1px solid var(--border); border-radius: 6px; padding: 5px 12px; cursor: pointer;
 }
 
+/* agent 提的對應 */
+.accept-all {
+  width: 100%; margin-bottom: 8px; padding: 7px 10px; cursor: pointer;
+  background: transparent; color: var(--ok); border: 1px solid var(--ok); border-radius: 6px;
+}
+.suggestion {
+  border: 1px solid var(--border); border-radius: 8px;
+  padding: 8px 10px; margin-bottom: 6px; cursor: pointer;
+}
+.suggestion:hover { border-color: var(--accent); }
+.suggestion.selected { border-color: #fff; background: var(--panel-2); }
+.suggestion .row { display: flex; align-items: center; gap: 8px; }
+.suggestion .name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.suggestion .confidence { color: var(--muted); font-size: 11px; }
+.suggestion code {
+  display: block; margin-top: 4px; color: var(--muted); overflow-wrap: anywhere;
+  font-family: Consolas, monospace; font-size: 11px;
+}
+.suggestion .why { margin-top: 4px; font-size: 12px; overflow-wrap: anywhere; }
+.suggestion .why:empty { display: none; }
+.suggestion button {
+  background: transparent; border: 1px solid var(--border); border-radius: 6px;
+  width: 28px; height: 26px; cursor: pointer;
+}
+.suggestion button.accept { color: var(--ok); }
+.suggestion button.reject { color: var(--critical); }
+.suggestion button:disabled, .accept-all:disabled { opacity: .5; cursor: default; }
+
 .toast {
   position: fixed; bottom: 20px; right: 20px;
   background: var(--panel-2); border: 1px solid var(--accent);

@@ -955,6 +955,7 @@ internal static class Usage
     public const string Map = """
           parity map [--config <path>] [--port <n>] [--watch] [--open]
               Interactive matching: pick an unmatched design node → click the page element → writes parity.map.json
+              Mappings proposed by an AI agent (experimental, see `parity mcp`) wait here until you accept or reject them.
               Always opens the browser (--open is accepted for symmetry with serve); --watch as in serve.
         """;
 

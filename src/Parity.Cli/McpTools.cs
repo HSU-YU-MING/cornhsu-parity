@@ -8,7 +8,7 @@ using Parity.Storage;
 namespace Parity.Cli;
 
 /// <summary>
-/// <c>parity mcp</c> 的三個工具(2.5.0,實驗性;競品清單「MCP server」)。AI agent 改完介面可以自己驗:
+/// <c>parity mcp</c> 的工具(2.5.0,實驗性;競品清單「MCP server」)。AI agent 改完介面可以自己驗:
 /// 不必由 agent 帶設計資料(DesignLatch 的做法),直接跑設定檔裡的 <c>parity check</c>。
 /// 回應照 DesignLatch 值得學的那一點:不只給結果,還講下一步(<c>next</c>),清單只列前幾筆,其餘用 get_report 翻頁。
 /// 結果同時放進 structuredContent 與一個 text 區塊(同一份 JSON,規格建議這樣相容舊用戶端)。
@@ -27,7 +27,18 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
     internal const string ListTargets = "parity_list_targets";
     internal const string Check = "parity_check";
     internal const string GetReport = "parity_get_report";
-    internal static readonly string[] Names = [ListTargets, Check, GetReport];
+    internal const string MatchContextTool = "parity_match_context";
+    internal const string SuggestMatches = "parity_suggest_matches";
+    internal static readonly string[] Names = [ListTargets, Check, GetReport, MatchContextTool, SuggestMatches];
+
+    /// <summary>parity_match_context 一次給幾行(一行一個節點)。</summary>
+    internal const int DefaultLines = 300, MaxLines = 1000;
+
+    /// <summary>parity_suggest_matches 一次收幾筆。</summary>
+    internal const int MaxSuggestions = 500;
+
+    /// <summary>最近一次掃描的兩棵樹(設定檔路徑 + route)。元素編號只在同一次掃描裡有意義,所以重掃就整個換掉。</summary>
+    private readonly Dictionary<(string Config, string Route), MatchContext> _contexts = [];
 
     /// <summary>gaps 清單的預設與上限筆數。</summary>
     internal const int DefaultLimit = 20, MaxLimit = 200;
@@ -128,7 +139,82 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             },
             ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = false },
         },
+        new JsonObject
+        {
+            ["name"] = MatchContextTool,
+            ["title"] = "Read the design and page trees for matching",
+            ["description"] = "For proposing matches Parity could not find on its own. Returns the design layers or the page elements of one " +
+                "target as an indented tree, one node per line with its text and box. Design lines end with =E12 (already matched to that " +
+                "element), UNMATCHED, or - (never matched on its own). Page lines start with the element number. Read both parts, then " +
+                "call parity_suggest_matches. Large pages cost many tokens: use it to set up matching once, not on every edit.",
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["config"] = ConfigArg(),
+                    ["target"] = TargetArg(),
+                    ["part"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("design", "page"), ["description"] = "Which tree (default design)." },
+                    ["offset"] = new JsonObject { ["type"] = "integer", ["minimum"] = 0, ["description"] = "Skip this many lines (default 0)." },
+                    ["limit"] = new JsonObject
+                    {
+                        ["type"] = "integer", ["minimum"] = 1, ["maximum"] = MaxLines, ["description"] = $"How many lines (default {DefaultLines}).",
+                    },
+                    ["refresh"] = new JsonObject
+                    {
+                        ["type"] = "boolean",
+                        ["description"] = "Scan the page again. Element numbers change, so read both parts again afterwards. Default false.",
+                    },
+                },
+                ["additionalProperties"] = false,
+            },
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = true, ["openWorldHint"] = true },
+        },
+        new JsonObject
+        {
+            ["name"] = SuggestMatches,
+            ["title"] = "Propose matches for a person to confirm",
+            ["description"] = "Propose which page element an UNMATCHED design layer corresponds to. Proposals are saved in " +
+                ".parity/suggestions.json and change nothing until a person accepts them in `parity map`. Be honest about confidence: " +
+                "use high only when text, structure or neighbours settle it, and leave out what you would be guessing. When several " +
+                "nested elements fit, pick the one whose box matches the layer's size.",
+            ["inputSchema"] = new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["config"] = ConfigArg(),
+                    ["target"] = TargetArg(),
+                    ["matches"] = new JsonObject
+                    {
+                        ["type"] = "array", ["minItems"] = 1, ["maxItems"] = MaxSuggestions,
+                        ["items"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["properties"] = new JsonObject
+                            {
+                                ["layer"] = new JsonObject { ["type"] = "string", ["description"] = "The design layer id, as in [1:23]." },
+                                ["element"] = new JsonObject { ["type"] = "string", ["description"] = "The page element number, such as E12." },
+                                ["confidence"] = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray("high", "medium", "low") },
+                                ["why"] = new JsonObject { ["type"] = "string", ["description"] = "One short reason, shown to the person who confirms." },
+                            },
+                            ["required"] = new JsonArray("layer", "element", "confidence"),
+                            ["additionalProperties"] = false,
+                        },
+                    },
+                },
+                ["required"] = new JsonArray("matches"),
+                ["additionalProperties"] = false,
+            },
+            ["annotations"] = new JsonObject { ["readOnlyHint"] = false, ["destructiveHint"] = false, ["idempotentHint"] = true, ["openWorldHint"] = false },
+        },
     ];
+
+    private static JsonObject TargetArg() => new()
+    {
+        ["type"] = "string",
+        ["description"] = "The target's route (e.g. \"/pricing\"). Required when the config has more than one target.",
+    };
 
     /// <summary>跑一個工具。參數值不對、設定檔壞了、瀏覽器沒裝……都回 isError 結果(附下一步),不是協定錯誤。</summary>
     public async Task<JsonObject> CallAsync(string name, JsonObject args, CancellationToken ct)
@@ -140,6 +226,8 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 ListTargets => RunListTargets(new Args(args, "config")),
                 Check => await RunCheckAsync(new Args(args, "config", "target", "baseline", "limit", "includeSoft"), ct),
                 GetReport => RunGetReport(new Args(args, "config", "route", "prop", "minSeverity", "includeSoft", "offset", "limit")),
+                MatchContextTool => await RunMatchContextAsync(new Args(args, "config", "target", "part", "offset", "limit", "refresh"), ct),
+                SuggestMatches => RunSuggestMatches(new Args(args, "config", "target", "matches")),
                 _ => throw new McpProtocolException(-32602, $"Unknown tool: {name}"),
             };
             return Result(result, isError: false);
@@ -235,6 +323,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         {
             await using var session = new ScanSession(configPath);
             var scans = await session.RunAsync(target, ct);
+            Remember(configPath, scans);
             var reports = scans.Select(s => s.Result.Report).ToList();
             var config = session.Config;
 
@@ -321,6 +410,9 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         });
         if (gapCount > limit)
             parts.Add($"Only {limit} of {gapCount} gaps are listed: use parity_get_report with offset to see the rest.");
+        if (verdict != "untrusted" && reports.Sum(r => r.Summary.Unmatched) is > 0 and var unmatched)
+            parts.Add($"{unmatched} design layer(s) were not matched, so nothing on them was compared. If the user wants them covered, " +
+                "read parity_match_context and propose matches with parity_suggest_matches.");
         return string.Join(" ", parts);
     }
 
@@ -361,6 +453,133 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
         else if (offset + limit < gaps.Count)
             result["next"] = $"Call again with offset {offset + limit} for the next gaps.";
         return result;
+    }
+
+    // ---------- parity_match_context / parity_suggest_matches ----------
+
+    private void Remember(string configPath, IEnumerable<TargetScan> scans)
+    {
+        lock (_contexts)
+            foreach (var scan in scans)
+                _contexts[(configPath, scan.Target.Route)] = new MatchContext(scan);
+    }
+
+    private MatchContext? ContextOf(string configPath, string route)
+    {
+        lock (_contexts) return _contexts.GetValueOrDefault((configPath, route));
+    }
+
+    private static string TargetRoute(ParityConfig config, string? route)
+    {
+        if (route is null)
+            return config.Targets.Count == 1 ? config.Targets[0].Route
+                : throw new ToolArgumentException($"target is required: the config has {config.Targets.Count} targets ({Routes(config)})");
+        return config.Targets.Any(t => t.Route == route) ? route
+            : throw new ToolArgumentException($"no target with route \"{route}\" (routes: {Routes(config)})");
+    }
+
+    private static string Routes(ParityConfig config) => string.Join(", ", config.Targets.Select(t => t.Route));
+
+    private async Task<JsonObject> RunMatchContextAsync(Args args, CancellationToken ct)
+    {
+        var (configPath, config) = LoadConfig(args.String("config"));
+        var route = TargetRoute(config, args.String("target"));
+        var part = args.String("part") ?? "design";
+        if (part is not ("design" or "page")) throw new ToolArgumentException($"part must be design or page (got \"{part}\")");
+        var offset = args.Int("offset", 0, int.MaxValue) ?? 0;
+        var limit = args.Int("limit", 1, MaxLines) ?? DefaultLines;
+
+        var context = args.Bool("refresh") == true ? null : ContextOf(configPath, route);
+        if (context is null)
+        {
+            await ScanLock.WaitAsync(ct);
+            try
+            {
+                await using var session = new ScanSession(configPath, extrasAllowed: false, imagesAllowed: false);
+                Remember(configPath, await session.RunAsync(route, ct));
+            }
+            finally
+            {
+                ScanLock.Release();
+            }
+            context = ContextOf(configPath, route)!;
+        }
+
+        var lines = part == "design" ? context.DesignLines : context.PageLines;
+        var end = Math.Min(lines.Count, (int)Math.Min(int.MaxValue, (long)offset + limit));
+        return new JsonObject
+        {
+            ["route"] = route,
+            ["part"] = part,
+            ["lines"] = lines.Count,
+            ["offset"] = offset == 0 ? null : offset,
+            ["unmatched"] = context.Unmatched.Count,
+            ["tree"] = string.Join("\n", lines.Skip(offset).Take(limit)),
+            ["next"] = end < lines.Count ? $"Call again with offset {end} for the next lines."
+                : part == "design" ? "Now read part \"page\"."
+                : "Propose matches for the UNMATCHED layers with parity_suggest_matches.",
+        };
+    }
+
+    private JsonObject RunSuggestMatches(Args args)
+    {
+        var (configPath, config) = LoadConfig(args.String("config"));
+        var route = TargetRoute(config, args.String("target"));
+        var items = args.Objects("matches", MaxSuggestions);
+        var context = ContextOf(configPath, route)
+            ?? throw new ToolArgumentException("read parity_match_context for this target first: element numbers come from there");
+
+        var all = MatchSuggestions.Load(config);
+        var kept = all.GetValueOrDefault(route) ?? [];
+        var takenBy = context.Matched.GroupBy(m => m.Value).ToDictionary(g => g.Key, g => g.First().Key, StringComparer.OrdinalIgnoreCase);
+        var proposed = new Dictionary<string, string>(StringComparer.Ordinal); // selector → 這次提它的圖層
+        var saved = 0;
+        var rejected = new JsonArray();
+        foreach (var item in items)
+        {
+            var layer = item.Required("layer").Trim('[', ']');
+            var element = item.Required("element");
+            var confidence = item.Required("confidence");
+            if (!MatchSuggestions.Confidences.Contains(confidence))
+                throw new ToolArgumentException($"confidence must be one of {string.Join(", ", MatchSuggestions.Confidences)} (got \"{confidence}\")");
+
+            var node = context.Elements.GetValueOrDefault(element);
+            var reason =
+                !context.Layers.ContainsKey(layer) ? "no such design layer"
+                : context.Matched.ContainsKey(layer) ? "this layer is already matched"
+                : !context.Unmatched.Contains(layer) ? "Parity never matches this layer on its own"
+                : node is null ? "no such page element"
+                : takenBy.TryGetValue(element, out var other) ? $"this element is already matched to layer {other}"
+                : node.Selector.Contains(">>>", StringComparison.Ordinal) ? "inside a shadow root or iframe, where the map file cannot reach: use data-parity in the markup"
+                : proposed.TryGetValue(node.Selector, out var first) && first != layer ? $"you already proposed this element for layer {first}"
+                : null;
+            if (reason is not null)
+            {
+                rejected.Add(new JsonObject { ["layer"] = layer, ["element"] = element, ["reason"] = reason });
+                continue;
+            }
+
+            proposed[node!.Selector] = layer;
+            // 同一個圖層、或同一個元素以前提過的,以新的為準
+            kept.RemoveAll(s => s.DesignId == layer || s.Selector == node.Selector);
+            kept.Add(new MatchSuggestion(layer, context.Layers[layer].Name, node.Selector, confidence,
+                item.String("why") is { Length: > 0 } why ? Clip(why) : null));
+            saved++;
+        }
+        all[route] = kept;
+        MatchSuggestions.Save(config, all);
+
+        return new JsonObject
+        {
+            ["route"] = route,
+            ["saved"] = saved,
+            ["waiting"] = kept.Count,
+            ["rejected"] = rejected.Count > 0 ? rejected : null,
+            ["next"] = kept.Count > 0
+                ? "Ask the user to run `parity map` in a terminal and accept or reject the proposals. Nothing changes until they do; do not " +
+                  "write them into the map file yourself."
+                : "No proposal was saved: see rejected.",
+        };
     }
 
     // ---------- 共用:設定檔、清單 ----------
@@ -473,6 +692,17 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 if (!known.Contains(key))
                     throw new ToolArgumentException($"unknown argument \"{key}\" (this tool takes: {string.Join(", ", known)})");
         }
+
+        /// <summary>物件陣列(parity_suggest_matches 的 matches)。元素一樣擋不認得的欄位。</summary>
+        public List<Args> Objects(string key, int max)
+        {
+            if (_args[key] is not JsonArray { Count: > 0 } array) throw new ToolArgumentException($"{key} must be a non-empty array");
+            if (array.Count > max) throw new ToolArgumentException($"{key} takes at most {max} items (got {array.Count}): split the call");
+            return array.Select(i => i is JsonObject o ? new Args(o, "layer", "element", "confidence", "why")
+                : throw new ToolArgumentException($"each item in {key} must be an object")).ToList();
+        }
+
+        public string Required(string key) => String(key) is { Length: > 0 } s ? s : throw new ToolArgumentException($"{key} is required");
 
         public string? String(string key) => _args[key] switch
         {

@@ -141,13 +141,13 @@ public class McpTests
     }
 
     [Fact]
-    public async Task Tools_list_offers_three_tools_with_closed_object_schemas()
+    public async Task Tools_list_offers_every_tool_with_closed_object_schemas()
     {
         using var dir = new TempDir();
         var result = (await Request(dir, $$"""{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{{Modern}}""" + "}}"))["result"]!;
 
         var tools = result["tools"]!.AsArray().Select(t => t!.AsObject()).ToList();
-        Assert.Equal(["parity_list_targets", "parity_check", "parity_get_report"], tools.Select(t => (string)t["name"]!));
+        Assert.Equal(["parity_list_targets", "parity_check", "parity_get_report", "parity_match_context", "parity_suggest_matches"], tools.Select(t => (string)t["name"]!));
         Assert.All(tools, t =>
         {
             Assert.Equal("object", (string)t["inputSchema"]!["type"]!);
@@ -287,6 +287,23 @@ public class McpTests
         Assert.True((bool)result["isError"]!);
         Assert.Contains(message, (string)Structured(result)["error"]!);
         Assert.Equal("Fix the argument and call the tool again.", (string)Structured(result)["next"]!);
+    }
+
+    [Theory]
+    [InlineData("""{"matches":[{"layer":"1:2","element":"E3","confidence":"high"}]}""", "target is required")]
+    [InlineData("""{"target":"/nope","matches":[{"layer":"1:2","element":"E3","confidence":"high"}]}""", "no target with route")]
+    [InlineData("""{"target":"/","matches":[]}""", "non-empty array")]
+    [InlineData("""{"target":"/","matches":["1:2"]}""", "must be an object")]
+    [InlineData("""{"target":"/","matches":[{"layer":"1:2","selector":"#x","confidence":"high"}]}""", "unknown argument \"selector\"")]
+    [InlineData("""{"target":"/","matches":[{"layer":"1:2","element":"E3","confidence":"high"}]}""", "read parity_match_context")]
+    public async Task Suggest_matches_says_what_to_fix_and_writes_nothing(string arguments, string message)
+    {
+        using var dir = Project();
+        var result = await Call(dir, "parity_suggest_matches", arguments);
+
+        Assert.True((bool)result["isError"]!);
+        Assert.Contains(message, (string)Structured(result)["error"]!);
+        Assert.False(File.Exists(dir.File(".parity", "suggestions.json")));
     }
 
     [Fact]

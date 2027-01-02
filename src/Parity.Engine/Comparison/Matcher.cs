@@ -32,6 +32,26 @@ public static class Matcher
     public static IReadOnlyList<string> UnmatchedReasons { get; } =
         ["no-anchor", "ambiguous-or-missing-text", "text-not-found", "randomized-id", "size-implausible", "ambiguous-name"];
 
+    /// <summary>
+    /// 手動對應(map 檔)的鍵以它開頭時,後面是設計節點的 id 而不是圖層名:<c>"id:12:34"</c>。
+    /// 設計稿有好幾個同名的圖層時,用圖層名指不出是哪一個。
+    /// </summary>
+    public const string IdKeyPrefix = "id:";
+
+    /// <summary>
+    /// 這個畫面用得到的 map 條目。別的畫面的 id 條目要先拿掉:擷取端一個元素只記一個名字,兩頁的 id 條目指到同一個
+    /// selector(例如共用的頁首)時,後面的會把這一頁的蓋掉。同一個元素同時有圖層名與 id 條目時,id 的排後面、以它為準。
+    /// </summary>
+    internal static IReadOnlyDictionary<string, string>? MapSelectorsFor(DesignNode designRoot, IReadOnlyDictionary<string, string>? map)
+    {
+        if (map is null || !map.Keys.Any(IsIdKey)) return map;
+        var ids = designRoot.DescendantsAndSelf().Select(n => IdKeyPrefix + n.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return map.Where(e => !IsIdKey(e.Key)).Concat(map.Where(e => ids.Contains(e.Key)))
+            .ToDictionary(e => e.Key, e => e.Value);
+
+        static bool IsIdKey(string key) => key.StartsWith(IdKeyPrefix, StringComparison.OrdinalIgnoreCase);
+    }
+
     public static MatchResult Match(DesignNode designRoot, RenderedNode renderedRoot)
     {
         // 設計端為錨:報告長度 = 設計節點數,有界又有意義(不反向掃整頁;
@@ -58,7 +78,7 @@ public static class Matcher
         foreach (var r in candidates)
             bySelector.TryAdd(r.Selector, r);
 
-        // --- 第 1 關:手動錨點(ExplicitMatch = data-parity 或 map 檔),對圖層名 ---
+        // --- 第 1 關:手動錨點(ExplicitMatch = data-parity 或 map 檔),對圖層名,或 "id:" 加節點 id ---
         var explicitByName = new Dictionary<string, RenderedNode>(StringComparer.OrdinalIgnoreCase);
         foreach (var r in candidates.Where(r => !string.IsNullOrEmpty(r.ExplicitMatch)))
             explicitByName.TryAdd(r.ExplicitMatch!, r);
@@ -68,7 +88,7 @@ public static class Matcher
         {
             if (bySelector.TryGetValue(d.Id, out var same) && !taken.Contains(same))
                 Pair(d, same, "selector");
-            else if (explicitByName.TryGetValue(d.Name, out var hit) && !taken.Contains(hit))
+            else if ((explicitByName.TryGetValue(IdKeyPrefix + d.Id, out var hit) || explicitByName.TryGetValue(d.Name, out hit)) && !taken.Contains(hit))
                 Pair(d, hit, "explicit");
             else
                 remaining.Add(d);
