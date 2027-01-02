@@ -145,7 +145,8 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["title"] = "Read the design and page trees for matching",
             ["description"] = "For proposing matches Parity could not find on its own. Returns the design layers or the page elements of one " +
                 "target as an indented tree, one node per line with its text and box. Design lines end with =E12 (already matched to that " +
-                "element), UNMATCHED, or - (never matched on its own). Page lines start with the element number. Read both parts, then " +
+                "element), UNMATCHED, or - (never matched on its own); proposed=E12 after UNMATCHED means a proposal is already waiting for the " +
+                "user. Page lines start with the element number and end with =1:23 when that layer already has the element. Read both parts, then " +
                 "call parity_suggest_matches. Large pages cost many tokens: use it to set up matching once, not on every edit.",
             ["inputSchema"] = new JsonObject
             {
@@ -177,7 +178,9 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["description"] = "Propose which page element an UNMATCHED design layer corresponds to. Proposals are saved in " +
                 ".parity/suggestions.json and change nothing until a person accepts them in `parity map`. Be honest about confidence: " +
                 "use high only when text, structure or neighbours settle it, and leave out what you would be guessing. When several " +
-                "nested elements fit, pick the one whose box matches the layer's size.",
+                "nested elements fit, pick the one whose box matches the layer's size. An element that already has a layer is refused, with one " +
+                "exception: a frame may share the element its own text is matched to, as with a button and its label. A new proposal " +
+                "for a layer replaces the old one.",
             ["inputSchema"] = new JsonObject
             {
                 ["type"] = "object",
@@ -289,6 +292,8 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
     {
         var (path, config) = LoadConfig(args.String("config"));
         var report = ReportPath(config);
+        var suggestions = MatchSuggestions.Load(config);
+        var waiting = config.Targets.Sum(t => suggestions.GetValueOrDefault(t.Route)?.Count ?? 0);
         return new JsonObject
         {
             ["config"] = path,
@@ -296,6 +301,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["targets"] = new JsonArray([.. config.Targets.Select(t => (JsonNode)new JsonObject
             {
                 ["route"] = t.Route, ["url"] = t.Url, ["frame"] = t.Frame, ["width"] = t.Width, ["height"] = t.Height,
+                ["waitingForReview"] = suggestions.GetValueOrDefault(t.Route)?.Count,
             })]),
             ["gate"] = config.GateCriteria(),
             ["acceptRules"] = config.Accept.Count,
@@ -304,6 +310,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 : null,
             ["next"] = config.Targets.Count == 0
                 ? "The config declares no targets: ask the user which page and design frame to compare."
+                : waiting > 0 ? $"{waiting} proposed match(es) are waiting for the user. {AskForReview(path)}"
                 : "Call parity_check (optionally with target) to compare the page with the design.",
         };
     }
@@ -505,7 +512,8 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             context = ContextOf(configPath, route)!;
         }
 
-        var lines = part == "design" ? context.DesignLines : context.PageLines;
+        var waiting = context.Waiting(MatchSuggestions.Load(config).GetValueOrDefault(route) ?? []);
+        var lines = part == "design" ? context.DesignLines(waiting) : context.PageLines;
         var end = Math.Min(lines.Count, (int)Math.Min(int.MaxValue, (long)offset + limit));
         return new JsonObject
         {
@@ -513,11 +521,14 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["part"] = part,
             ["lines"] = lines.Count,
             ["offset"] = offset == 0 ? null : offset,
-            ["unmatched"] = context.Unmatched.Count,
+            ["unmatchedLayers"] = context.Unmatched.Count,
+            ["waitingForReview"] = waiting.Count > 0 ? waiting.Count : null,
             ["tree"] = string.Join("\n", lines.Skip(offset).Take(limit)),
             ["next"] = end < lines.Count ? $"Call again with offset {end} for the next lines."
+                : context.Unmatched.Count == 0 ? "Every layer is matched: nothing to propose."
+                : waiting.Count == context.Unmatched.Count ? $"Every unmatched layer already has a proposal. {AskForReview(configPath)}"
                 : part == "design" ? "Now read part \"page\"."
-                : "Propose matches for the UNMATCHED layers with parity_suggest_matches.",
+                : "Propose matches for the UNMATCHED layers that have no proposal yet with parity_suggest_matches.",
         };
     }
 
@@ -531,7 +542,6 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
 
         var all = MatchSuggestions.Load(config);
         var kept = all.GetValueOrDefault(route) ?? [];
-        var takenBy = context.Matched.GroupBy(m => m.Value).ToDictionary(g => g.Key, g => g.First().Key, StringComparer.OrdinalIgnoreCase);
         var proposed = new Dictionary<string, string>(StringComparer.Ordinal); // selector → 這次提它的圖層
         var saved = 0;
         var rejected = new JsonArray();
@@ -549,7 +559,7 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
                 : context.Matched.ContainsKey(layer) ? "this layer is already matched"
                 : !context.Unmatched.Contains(layer) ? "Parity never matches this layer on its own"
                 : node is null ? "no such page element"
-                : takenBy.TryGetValue(element, out var other) ? $"this element is already matched to layer {other}"
+                : MatchSuggestions.HeldBy(context.Report, context.Layers[layer], node) is { } other ? $"this element is already matched to layer {other}"
                 : node.Selector.Contains(">>>", StringComparison.Ordinal) ? "inside a shadow root or iframe, where the map file cannot reach: use data-parity in the markup"
                 : proposed.TryGetValue(node.Selector, out var first) && first != layer ? $"you already proposed this element for layer {first}"
                 : null;
@@ -576,11 +586,21 @@ internal sealed class McpTools(string? defaultConfig, string workingDirectory)
             ["waiting"] = kept.Count,
             ["rejected"] = rejected.Count > 0 ? rejected : null,
             ["next"] = kept.Count > 0
-                ? "Ask the user to run `parity map` in a terminal and accept or reject the proposals. Nothing changes until they do; do not " +
-                  "write them into the map file yourself."
+                ? AskForReview(configPath)
                 : "No proposal was saved: see rejected.",
         };
     }
+
+    /// <summary>
+    /// 請人確認提議。指令帶完整的設定檔路徑:使用者的終端機不一定開在專案資料夾。
+    /// 使用者會整行照貼,所以路徑只准普通字元:資料夾叫 <c>$(…)</c> 時,雙引號擋不住 shell 執行它。有別的字元就不放進指令。
+    /// </summary>
+    internal static string AskForReview(string configPath)
+        => (configPath.All(c => char.IsLetterOrDigit(c) || @" \/:._-()".Contains(c))
+               ? $"Ask the user to run `parity map --config \"{configPath}\"` in a terminal"
+               : "Ask the user to run `parity map` in a terminal, from the folder that holds the config file") +
+           " and accept or reject the proposals. Nothing changes until " +
+           "they do; do not write them into the map file yourself. Once they are done, call parity_check.";
 
     // ---------- 共用:設定檔、清單 ----------
 

@@ -65,7 +65,7 @@
 | 比對維度 | 尺寸、內距、間距、字體、顏色(CIEDE2000 ΔE)、相對位置——**刻意不比絕對座標**(彈性版面下必然誤報)——另有只提醒、不擋的軟落差:文字、字型、邊框、外框、陰影、漸層、圖片內容與顏色、文字跑出容器 |
 | 設計來源 | 5 種:Figma API、Figma `.fig` 檔(不走 API)、畫面快照、圖片 + 標註(像素取樣,任何工具匯出 PNG 即可)、JSON |
 | 實作端 | 網頁(含 **Shadow DOM / 同源 iframe / RWD 多斷點**)+ **Electron**(以 CDP attach 活視窗) |
-| 測試 | **1876 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
+| 測試 | **1887 條**,涵蓋 CIEDE2000 標準測資集(Sharma)、配對消歧、位置誤報防護、圖片取樣、真瀏覽器擷取回歸 |
 | CI 實證 | GitHub Action 以**外部 repo 跑真實 PR** 驗證:擋 PR、自動留言(原地更新不洗版)、baseline 回歸把關 |
 | 真實驗證 | **cornhsu.com 全站 26 頁由 Parity 自己守門**——dogfooding 已揪出並修掉三個 flaky 根因(最新一個:捲動觸發的進場動畫,見 0.11.1) |
 
@@ -616,8 +616,8 @@ claude mcp add parity -- npx -y cornhsu-parity mcp     # npm
 | `parity_list_targets` | 設定檔裡的頁面、設計來源、gate 條件、有沒有報告。不開瀏覽器。 |
 | `parity_check` | 跑一次 check(可以只跑一個 `target`,或 `baseline: true` 走回歸模式)。回傳結論——`pass` / `fail` / `untrusted`,附 `parity check` 會給的 exit code——分數、最重要的落差(`limit`,預設 20 筆)與各自的建議 CSS 修法、未配對節點,以及告訴 agent 下一步做什麼的 `next`。會寫 `.parity/report.json`。 |
 | `parity_get_report` | 不重跑,翻上一份報告:`route`、`prop`、`minSeverity`、`includeSoft`、`offset`、`limit`。 |
-| `parity_match_context` | 一個頁面的設計圖層或頁面元素(`part`:`design` / `page`),寫成一棵樹,一行一個節點,附文字、框與已經配好的對應。用 `offset`、`limit` 翻頁。 |
-| `parity_suggest_matches` | 提議某個未配對的圖層對應哪個頁面元素,附信心與理由。存進 `.parity/suggestions.json`,**有人在 `parity map` 接受之前什麼都不會變**。 |
+| `parity_match_context` | 一個頁面的設計圖層或頁面元素(`part`:`design` / `page`),寫成一棵樹,一行一個節點,附文字、框、已經配好的對應,以及哪些已經有提議在等。用 `offset`、`limit` 翻頁。 |
+| `parity_suggest_matches` | 提議某個未配對的圖層對應哪個頁面元素,附信心與理由。框可以跟自己裡面的文字共用一個元素(按鈕與它的字)。存進 `.parity/suggestions.json`,**有人在 `parity map` 接受之前什麼都不會變**。 |
 
 **讓 agent 補對應。** 跟它說「幫 /pricing 上 Parity 配不到的圖層提對應」,再跑 `parity map`:每一筆都看得到它指到哪裡,可以逐筆接受,
 或一次接受全部高信心的。接受的會寫進 map 檔,之後的 check 只比數字,不需要 agent。小規模盲測(3 個頁面,設計檔由網頁反向產生)裡,

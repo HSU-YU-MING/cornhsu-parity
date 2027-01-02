@@ -1,5 +1,6 @@
 using Parity.Engine.Comparison;
 using Parity.Engine.DesignSources;
+using Parity.Engine.ImplementationSources;
 using Parity.Engine.Model;
 using static Parity.Tests.TestData;
 
@@ -15,6 +16,44 @@ public class MatcherTests
 
         var pair = Assert.Single(Matcher.Match(design, page).Pairs);
         Assert.Equal(("1:3", "explicit"), (pair.Design.Id, pair.MatchedBy));
+    }
+
+    [Fact]
+    public void A_frame_mapped_by_hand_shares_the_element_with_the_text_inside_it()
+    {
+        // 複製按鈕:設計是一個框(圖示 + 字),頁面是一個 <button>。以前把框指過去,字就被擠掉
+        var design = Design("1", "frame", children: [Design("1:2", "Frame 14", children:
+            [Design("1:3", "icon"), Design("1:4", "label", DesignNodeType.Text, characters: "Copy to clipboard")])]);
+        var page = Rendered("body", children: [Rendered("#copy", "button", text: "Copy to clipboard", explicitMatch: "Frame 14")]);
+
+        var result = Matcher.Match(design, page);
+
+        Assert.Equal([("1:2", "#copy", "explicit"), ("1:4", "#copy", "auto-text")],
+            result.Pairs.Select(p => (p.Design.Id, p.Rendered.Selector, p.MatchedBy)));
+        Assert.Equal("1:3", Assert.Single(result.Unmatched).DesignId);
+    }
+
+    [Fact]
+    public void A_shared_element_goes_to_no_text_when_the_frame_says_it_twice()
+    {
+        // 框裡有兩段一樣的字:不知道是哪一段,不猜
+        var design = Design("1", "frame", children: [Design("1:2", "card", children:
+            [Design("1:3", "a", DesignNodeType.Text, characters: "New"), Design("1:4", "b", DesignNodeType.Text, characters: "New")])]);
+        var page = Rendered("body", children: [Rendered("#card", "div", text: "New", explicitMatch: "card")]);
+
+        Assert.Equal("1:2", Assert.Single(Matcher.Match(design, page).Pairs).Design.Id);
+    }
+
+    [Fact]
+    public void A_text_split_by_inline_tags_is_shared_only_from_the_innermost_element()
+    {
+        var frame = Design("1:2", "box", children: [Design("1:3", "t", DesignNodeType.Text, characters: "Please sign in")]);
+        RenderedNode Line(params RenderedNode[] children)
+            => Rendered("#p", "p", text: "Please", children: children) with { TextContent = "Please sign in", TextIsInline = true };
+
+        Assert.Equal("1:3", Matcher.SharedText(frame, Line(Rendered("#b", "b", text: "sign in")))?.Id);
+        Assert.Null(Matcher.SharedText(frame, Line(Rendered("#s", "span", text: "Please sign in"))));
+        Assert.Null(Matcher.SharedText(frame.Children[0], Line())); // 只有框能共用,字不行
     }
 
     [Fact]
